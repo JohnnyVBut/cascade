@@ -10,6 +10,7 @@
 //	GET    /api/xray/clients      ← with share links
 //	POST   /api/xray/clients
 //	DELETE /api/xray/clients/:id
+//	GET    /api/xray/clients/:id/qrcode.svg?transport=reality|xhttp
 package api
 
 import (
@@ -17,6 +18,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/JohnnyVBut/cascade/internal/peer"
 	"github.com/JohnnyVBut/cascade/internal/xray"
 )
 
@@ -43,6 +45,7 @@ func RegisterXray(api fiber.Router) {
 	g.Get("/clients", listXrayClients)
 	g.Post("/clients", createXrayClient)
 	g.Delete("/clients/:id", deleteXrayClient)
+	g.Get("/clients/:id/qrcode.svg", getXrayClientQR)
 }
 
 func xrayState(c *fiber.Ctx) error {
@@ -198,4 +201,34 @@ func deleteXrayClient(c *fiber.Ctx) error {
 			"client deleted, but Xray still runs the old config: "+err.Error())
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// getXrayClientQR renders one share link of a client as a QR code.
+func getXrayClientQR(c *fiber.Ctx) error {
+	s, err := xray.GetSettings()
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	clients, err := xray.ListClients()
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	link := ""
+	for _, cl := range clients {
+		if cl.ID != c.Params("id") || !s.Enabled {
+			continue
+		}
+		links := xray.ShareLinks(s, cl)
+		link = map[string]string{"reality": links.Reality, "xhttp": links.XHTTP}[c.Query("transport")]
+	}
+	if link == "" {
+		return fiber.NewError(fiber.StatusNotFound, "no link for this client and transport")
+	}
+	svg, err := peer.GenerateQRSVG(link)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "qr generation failed: "+err.Error())
+	}
+	c.Set("Content-Type", "image/svg+xml")
+	c.Set("Cache-Control", "no-store") // the image is a credential
+	return c.SendString(svg)
 }

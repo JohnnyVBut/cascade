@@ -1270,7 +1270,25 @@ class API {
     return this.callLocal({ method: 'delete', path: '/speedtest/results' });
   }
 
-  // ── Metrics ────────────────────────────────────────────────────────────────
+// ── Xray (VLESS entry) ────────────────────────────────────────────────────
+
+  async getXray() { return this.call({ method: 'get', path: '/xray' }); }
+
+  async updateXray(body) { return this.call({ method: 'put', path: '/xray', body }); }
+
+  async regenerateXray(what) { return this.call({ method: 'post', path: '/xray/regenerate', body: { what } }); }
+
+  async restartXray() { return this.call({ method: 'post', path: '/xray/restart' }); }
+
+  async getXrayLogs() { return this.call({ method: 'get', path: '/xray/logs' }); }
+
+  async getXrayClients() { return this.call({ method: 'get', path: '/xray/clients' }); }
+
+  async createXrayClient(name) { return this.call({ method: 'post', path: '/xray/clients', body: { name } }); }
+
+  async deleteXrayClient(id) { return this.call({ method: 'delete', path: `/xray/clients/${id}` }); }
+
+    // ── Metrics ────────────────────────────────────────────────────────────────
 
   async getMetrics() {
     return this.call({ method: 'get', path: '/metrics/' });

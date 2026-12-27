@@ -661,6 +661,7 @@ All routes require the admin role (`403` otherwise).
 | `GET` | `/api/xray/clients` | | `{ clients: [{ id, name, uuid, enabled, links }] }` |
 | `POST` | `/api/xray/clients` | `{ "name": "phone" }` | `201 { client }` |
 | `DELETE` | `/api/xray/clients/:id` | | `204` |
+| `GET` | `/api/xray/clients/:id/qrcode.svg?transport=reality\|xhttp` | | SVG image |
 
 `settings`: `enabled`, `serverName`, `realityEnabled`, `realityPort`, `realityDest`,
 `publicKey`, `shortId`, `xhttpEnabled`, `xhttpPort`, `xhttpPath`. The private key is

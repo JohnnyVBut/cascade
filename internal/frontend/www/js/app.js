@@ -156,6 +156,7 @@ new Vue({
       { id: 'firewall',         label: 'Rules' },
       { id: 'diagnostics',      label: 'Diagnostics' },
       { id: 'remotes',          label: 'Remotes' },
+      { id: 'xray',             label: 'Xray' },
       { id: 'settings',         label: 'Settings' },
       { id: 'administration',   label: 'Administration' },
       { id: '_header_wizards',  label: 'Wizards', type: 'header' },
@@ -164,7 +165,16 @@ new Vue({
       { id: 'wizard-cascade-s2s', label: 'Cascade ↔ Cascade S2S' },
     ],
 
-    // ── Dashboard ──────────────────────────────────────────────────────────────
+// ── Xray (VLESS entry) ────────────────────────────────────────────────────
+    xraySettings: null,
+    xrayStatus: null,
+    xrayClients: [],
+    xrayLogs: null,
+    xrayNewClient: '',
+    xrayError: '',
+    xrayBusy: false,
+
+        // ── Dashboard ──────────────────────────────────────────────────────────────
     dashWidgets: [],          // [{id, type, x, y, w, h}]
     dashGrid: null,           // GridStack instance
     dashShowAddMenu: false,
@@ -1273,6 +1283,7 @@ new Vue({
       if (pageId === 'interfaces') this.loadTunnelInterfaces();
       if (pageId === 'settings') { this.loadSettings(); this.loadUsers(); this.loadApiTokens(); this.loadPreRestoreBackups(); }
       if (pageId === 'remotes') this.loadRemotes();
+      if (pageId === 'xray') this.loadXray();
       if (pageId === 'gateways') {
         this.loadGateways();
         this.loadGatewayGroups();
@@ -5103,7 +5114,96 @@ new Vue({
       return base;
     },
 
-    peerPublicIP(endpoint) {
+async loadXray() {
+      this.xrayError = '';
+      this.xrayLogs = null;
+      try {
+        const state = await this.api.getXray();
+        this.xraySettings = state.settings;
+        this.xrayStatus = state.status;
+        this.xrayClients = (await this.api.getXrayClients()).clients || [];
+      } catch (err) {
+        this.xraySettings = null;
+        this.xrayError = err.message || 'Failed to load';
+      }
+    },
+
+    // Runs a change, then reloads so the page shows what the server kept.
+    async xrayAction(action, message) {
+      if (this.xrayBusy) return;
+      this.xrayBusy = true;
+      try {
+        await action();
+        await this.loadXray();
+        this.showToast(message, 'success');
+      } catch (err) {
+        this.showToast(err.message || 'Request failed', 'error', 10000);
+        await this.loadXray();
+      } finally {
+        this.xrayBusy = false;
+      }
+    },
+
+    saveXray() {
+      const s = this.xraySettings;
+      return this.xrayAction(() => this.api.updateXray({
+        enabled: s.enabled,
+        serverName: s.serverName.trim(),
+        realityEnabled: s.realityEnabled,
+        realityPort: Number(s.realityPort),
+        realityDest: s.realityDest.trim(),
+        xhttpEnabled: s.xhttpEnabled,
+        xhttpPort: Number(s.xhttpPort),
+      }), 'Xray settings applied');
+    },
+
+    regenerateXray(what) {
+      if (!confirm('Links already issued to clients will stop working. Continue?')) return null;
+      return this.xrayAction(() => this.api.regenerateXray(what), 'Done. Send the new links to clients');
+    },
+
+    restartXray() {
+      return this.xrayAction(() => this.api.restartXray(), 'Xray restarted');
+    },
+
+    async loadXrayLogs() {
+      try {
+        this.xrayLogs = (await this.api.getXrayLogs()).lines || [];
+      } catch (err) {
+        this.showToast(err.message || 'Failed to load log', 'error');
+      }
+    },
+
+    addXrayClient() {
+      const name = this.xrayNewClient.trim();
+      if (!name) return null;
+      return this.xrayAction(async () => {
+        await this.api.createXrayClient(name);
+        this.xrayNewClient = '';
+      }, 'Client created');
+    },
+
+    removeXrayClient(client) {
+      if (!confirm(`Delete client "${client.name}"?`)) return null;
+      return this.xrayAction(() => this.api.deleteXrayClient(client.id), 'Client deleted');
+    },
+
+    xrayQrUrl(clientId, transport) {
+      const prefix = this.activeRemoteId ? `./api/remotes/${this.activeRemoteId}/proxy` : './api';
+      return `${prefix}/xray/clients/${clientId}/qrcode.svg?transport=${transport}`;
+    },
+
+    async copyXrayLink(link) {
+      try {
+        await navigator.clipboard.writeText(link);
+        this.showToast('Link copied', 'success');
+      } catch (err) {
+        // No clipboard access over plain HTTP.
+        window.prompt('Copy the link:', link);
+      }
+    },
+
+        peerPublicIP(endpoint) {
       if (!endpoint) return '';
       if (endpoint.startsWith('[')) {
         // IPv6: [::1]:51820 → ::1

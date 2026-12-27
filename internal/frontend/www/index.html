@@ -5056,6 +5056,73 @@
         <!-- ============================================================== -->
         <!-- Remotes Page                                                   -->
         <!-- ============================================================== -->
+        <!-- ── Xray (VLESS entry) ───────────────────────────────────── -->
+        <div v-if="activePage === 'xray'" key="page-xray" style="display:flex; flex-direction:column; gap:16px; padding-bottom:40px;">
+          <div>
+            <h2 class="text-xl font-semibold dark:text-neutral-200">Xray (VLESS)</h2>
+            <p class="text-sm text-gray-500 dark:text-neutral-400">Client entry over VLESS. Administrators only.</p>
+          </div>
+          <div v-if="xrayError" class="text-sm text-red-600">{{ xrayError }}</div>
+
+          <template v-if="xraySettings">
+            <div class="bg-white dark:bg-neutral-800 rounded-lg shadow-sm" style="padding:16px; display:flex; flex-direction:column; gap:12px;">
+              <label class="text-sm dark:text-neutral-200"><input type="checkbox" v-model="xraySettings.enabled" class="rounded"> Entry enabled</label>
+              <label class="text-sm text-gray-500 dark:text-neutral-400">Domain (clients connect to it, and it is used as SNI)
+                <input v-model="xraySettings.serverName" placeholder="vpn.example.com" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+              </label>
+              <label class="text-sm dark:text-neutral-200"><input type="checkbox" v-model="xraySettings.realityEnabled" class="rounded"> Reality — its own TCP port</label>
+              <div v-if="xraySettings.realityEnabled" class="flex gap-2" style="flex-wrap:wrap;">
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Port <input type="number" v-model="xraySettings.realityPort" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Show strangers the site at <input v-model="xraySettings.realityDest" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+              </div>
+              <label class="text-sm dark:text-neutral-200"><input type="checkbox" v-model="xraySettings.xhttpEnabled" class="rounded"> XHTTP — behind the web server on port 443</label>
+              <div v-if="xraySettings.xhttpEnabled" class="text-sm text-gray-500 dark:text-neutral-400">
+                <label>Local port <input type="number" v-model="xraySettings.xhttpPort" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+                <div v-if="xraySettings.xhttpPath" style="margin-top:6px;">Secret path: <code>/{{ xraySettings.xhttpPath }}</code> — the web server must forward it to 127.0.0.1:{{ xraySettings.xhttpPort }}.</div>
+              </div>
+              <div class="flex gap-2" style="flex-wrap:wrap;">
+                <button @click="saveXray" :disabled="xrayBusy" class="px-4 py-2 bg-green-600 text-white rounded text-sm font-medium transition">Save and apply</button>
+                <button @click="regenerateXray('keys')" :disabled="xrayBusy" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">New Reality keys</button>
+                <button @click="regenerateXray('path')" :disabled="xrayBusy" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">New XHTTP path</button>
+              </div>
+            </div>
+
+            <div class="bg-white dark:bg-neutral-800 rounded-lg shadow-sm" style="padding:16px; display:flex; flex-direction:column; gap:12px;" v-if="xrayStatus">
+              <div class="text-sm dark:text-neutral-200">
+                Process: <strong>{{ xrayStatus.running ? 'running' : 'stopped' }}</strong>
+                <span v-for="(open, port) in xrayStatus.ports" :key="port"> · port {{ port }}: <strong>{{ open ? 'listening' : 'closed' }}</strong></span>
+                <span v-if="xrayStatus.restarts"> · restarts: {{ xrayStatus.restarts }}</span>
+              </div>
+              <div v-if="xrayStatus.lastError" class="text-sm text-red-600">{{ xrayStatus.lastError }}</div>
+              <div class="flex gap-2">
+                <button @click="loadXray" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Refresh</button>
+                <button @click="restartXray" :disabled="xrayBusy" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Restart</button>
+                <button @click="loadXrayLogs" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Show log</button>
+              </div>
+              <pre v-if="xrayLogs" class="text-xs dark:text-neutral-200" style="max-height:240px; overflow:auto; white-space:pre-wrap;">{{ xrayLogs.join('\n') || 'Log is empty' }}</pre>
+            </div>
+
+            <div class="bg-white dark:bg-neutral-800 rounded-lg shadow-sm" style="padding:16px; display:flex; flex-direction:column; gap:12px;">
+              <div class="flex gap-2">
+                <input v-model="xrayNewClient" @keyup.enter="addXrayClient" placeholder="Client name" maxlength="64" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+                <button @click="addXrayClient" :disabled="xrayBusy" class="px-4 py-2 bg-green-600 text-white rounded text-sm font-medium transition">+ Add client</button>
+              </div>
+              <p class="text-sm text-gray-500 dark:text-neutral-400">Adding or deleting a client restarts Xray and drops active connections.</p>
+              <div v-if="xrayClients.length === 0" class="text-sm text-gray-500 dark:text-neutral-400">No clients yet.</div>
+              <div v-for="client in xrayClients" :key="client.id" class="flex items-center justify-between gap-2" style="flex-wrap:wrap; border-top:1px solid #e5e7eb; padding-top:12px;">
+                <strong class="text-sm dark:text-neutral-200">{{ client.name }}</strong>
+                <div class="flex gap-2" style="flex-wrap:wrap;">
+                  <button v-if="client.links.reality" @click="qrcode = xrayQrUrl(client.id, 'reality')" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Reality QR</button>
+                  <button v-if="client.links.reality" @click="copyXrayLink(client.links.reality)" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Copy Reality link</button>
+                  <button v-if="client.links.xhttp" @click="qrcode = xrayQrUrl(client.id, 'xhttp')" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">XHTTP QR</button>
+                  <button v-if="client.links.xhttp" @click="copyXrayLink(client.links.xhttp)" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Copy XHTTP link</button>
+                  <button @click="removeXrayClient(client)" :disabled="xrayBusy" class="px-4 py-2 rounded-lg text-sm text-red-600">Delete</button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div><!-- /activePage === 'xray' -->
+
         <div v-if="activePage === 'remotes'" key="page-remotes" style="display:flex; flex-direction:column; gap:24px; padding-bottom:32px;">
 
           <div class="flex items-center justify-between">

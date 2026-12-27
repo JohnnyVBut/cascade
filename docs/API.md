@@ -663,6 +663,7 @@ find "$DEST" -name "*.tar.gz.enc" -mtime +30 -delete
 | `GET` | `/api/xray/clients` | | `{ clients: [{ id, name, uuid, enabled, links }] }` |
 | `POST` | `/api/xray/clients` | `{ "name": "phone" }` | `201 { client }` |
 | `DELETE` | `/api/xray/clients/:id` | | `204` |
+| `GET` | `/api/xray/clients/:id/qrcode.svg?transport=reality\|xhttp` | | картинка SVG |
 
 `settings`: `enabled`, `serverName`, `realityEnabled`, `realityPort`, `realityDest`,
 `publicKey`, `shortId`, `xhttpEnabled`, `xhttpPort`, `xhttpPath`. Приватный ключ не

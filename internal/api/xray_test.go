@@ -66,6 +66,19 @@ func call(t *testing.T, ta *testApp, method, path, token string, body any, wantS
 	return out
 }
 
+func doRaw(t *testing.T, ta *testApp, path, token string) (*http.Response, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := ta.app.Test(req, 30_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	return res, body
+}
+
 func TestXrayAPI_AdminOnly(t *testing.T) {
 	ta := newXrayApp(t)
 	for _, r := range [][2]string{
@@ -103,6 +116,14 @@ func TestXrayAPI_EnableCreateClientAndRejectBadSettings(t *testing.T) {
 	links := list["clients"].([]any)[0].(map[string]any)["links"].(map[string]any)
 	if !strings.HasPrefix(links["reality"].(string), "vless://") {
 		t.Errorf("links = %v", links)
+	}
+
+	res, _ := doRaw(t, ta, "/api/xray/clients/"+id+"/qrcode.svg?transport=reality", ta.adminToken)
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("qr: status %d, type %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	if res, _ := doRaw(t, ta, "/api/xray/clients/"+id+"/qrcode.svg?transport=xhttp", ta.adminToken); res.StatusCode != http.StatusNotFound {
+		t.Errorf("qr for a disabled transport: status %d", res.StatusCode)
 	}
 
 	// Xray refuses: the request fails and the stored settings stay as before.
