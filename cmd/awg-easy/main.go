@@ -31,6 +31,7 @@ import (
 	"github.com/JohnnyVBut/cascade/internal/tunnel"
 	"github.com/JohnnyVBut/cascade/internal/users"
 	"github.com/JohnnyVBut/cascade/internal/version"
+	"github.com/JohnnyVBut/cascade/internal/xray"
 )
 
 // Config holds all runtime configuration resolved from flags and ENV.
@@ -306,6 +307,15 @@ func main() {
 	// 7. NatManager — RestoreAll() applies iptables rules AFTER interfaces exist.
 	natMgr := nat.New(aliasMgr)
 	natMgr.RestoreAll()
+
+	// Xray entry — after routing and NAT are restored. A failure here must not
+	// stop Cascade: the error is shown on the Xray page.
+	xray.Init(cfg.DataDir)
+	go func() {
+		if err := xray.Reload(); err != nil {
+			log.Printf("xray: %v", err)
+		}
+	}()
 	nat.SetInstance(natMgr)
 
 	// 8. Peer expiry checker — disables peers whose expiredAt has passed.
@@ -342,6 +352,9 @@ func main() {
 	// Must happen before db.Close() so the DB is still open during the flush.
 	if mgr := tunnel.Get(); mgr != nil {
 		mgr.Stop()
+	}
+	if x := xray.Get(); x != nil {
+		x.Stop()
 	}
 
 	if err := app.Shutdown(); err != nil {
