@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 )
 
-var sup *Supervisor
+// Two independent processes: changing clients restarts the client entry, and
+// that must not interrupt the links between servers.
+var sup, tunnels *Supervisor
 
-// Init prepares the process supervisor. The binary defaults to the one in the
+// Init prepares the process supervisors. The binary defaults to the one in the
 // image and can be overridden with XRAY_BIN.
 func Init(dataDir string) {
 	bin := os.Getenv("XRAY_BIN")
@@ -15,10 +17,24 @@ func Init(dataDir string) {
 		bin = "/usr/local/bin/xray"
 	}
 	sup = NewSupervisor(bin, filepath.Join(dataDir, "xray"))
+	tunnels = NewSupervisor(bin, filepath.Join(dataDir, "xray-links"))
+	tunnels.name = "xray-links"
 }
 
-// Get returns the supervisor, or nil before Init.
+// Get returns the supervisor of the client entry, or nil before Init.
 func Get() *Supervisor { return sup }
+
+// Tunnels returns the supervisor of the server-to-server links, or nil before Init.
+func Tunnels() *Supervisor { return tunnels }
+
+// Shutdown stops both processes.
+func Shutdown() {
+	for _, s := range []*Supervisor{sup, tunnels} {
+		if s != nil {
+			s.Stop()
+		}
+	}
+}
 
 // Reload brings the process in line with the stored settings and clients.
 func Reload() error {

@@ -153,3 +153,45 @@ func TestSupervisor_WaitForPortsWaitsForALatePort(t *testing.T) {
 		late.Close()
 	}
 }
+
+func TestService_ClientsAndLinksRunIndependently(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "xray")
+	if err := os.WriteFile(bin, []byte(fakeXray), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XRAY_BIN", bin)
+	data := t.TempDir()
+	Init(data)
+	t.Cleanup(Shutdown)
+
+	if err := Tunnels().Apply([]byte("link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Get().Apply([]byte("clients-1")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "both", func() bool { return Get().Status().Running && Tunnels().Status().Running })
+	linkPID, clientPID := Tunnels().Status().PID, Get().Status().PID
+
+	// What adding a client does.
+	if err := Get().Apply([]byte("clients-2")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "client restart", func() bool {
+		st := Get().Status()
+		return st.Running && st.PID != clientPID
+	})
+	if got := Tunnels().Status().PID; got != linkPID {
+		t.Errorf("link process was restarted: %d -> %d", linkPID, got)
+	}
+	for dir, want := range map[string]string{"xray": "clients-2", "xray-links": "link"} {
+		if got, _ := os.ReadFile(filepath.Join(data, dir, "config.json")); string(got) != want {
+			t.Errorf("%s config = %q, want %q", dir, got, want)
+		}
+	}
+
+	Shutdown()
+	if Get().Status().Running || Tunnels().Status().Running {
+		t.Error("still running after Shutdown")
+	}
+}

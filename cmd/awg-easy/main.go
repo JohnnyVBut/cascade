@@ -354,9 +354,7 @@ func main() {
 	if mgr := tunnel.Get(); mgr != nil {
 		mgr.Stop()
 	}
-	if x := xray.Get(); x != nil {
-		x.Stop()
-	}
+	xray.Shutdown()
 
 	if err := app.Shutdown(); err != nil {
 		log.Printf("shutdown error: %v", err)

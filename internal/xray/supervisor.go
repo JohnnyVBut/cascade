@@ -28,6 +28,7 @@ const (
 
 // Supervisor keeps one Xray process running with the applied config.
 type Supervisor struct {
+	name       string // tells the processes apart in the Cascade log
 	bin        string
 	dir        string
 	minBackoff time.Duration
@@ -46,7 +47,7 @@ type Supervisor struct {
 // NewSupervisor returns a supervisor for the binary bin that keeps its
 // config.json in dir.
 func NewSupervisor(bin, dir string) *Supervisor {
-	return &Supervisor{bin: bin, dir: dir, minBackoff: time.Second}
+	return &Supervisor{name: "xray", bin: bin, dir: dir, minBackoff: time.Second}
 }
 
 func (s *Supervisor) configPath() string { return filepath.Join(s.dir, "config.json") }
@@ -140,7 +141,7 @@ func (s *Supervisor) run(ctx context.Context, done chan struct{}) {
 		if err != nil {
 			msg = "xray exited: " + err.Error()
 		}
-		log.Printf("xray: %s; restarting in %s", msg, backoff)
+		log.Printf("%s: %s; restarting in %s", s.name, msg, backoff)
 		s.mu.Lock()
 		s.lastErr = msg
 		s.restarts++
