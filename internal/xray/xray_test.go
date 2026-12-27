@@ -1,0 +1,231 @@
+package xray
+
+import (
+	"crypto/ecdh"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/JohnnyVBut/cascade/internal/db"
+)
+
+func initDB(t *testing.T) {
+	t.Helper()
+	if err := db.Init(t.TempDir()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+}
+
+func enabled() Settings {
+	s := defaults()
+	s.Enabled, s.ServerName, s.XHTTPEnabled = true, "vpn.example.com", true
+	return s
+}
+
+func TestSettings_DefaultsWhenNothingSaved(t *testing.T) {
+	initDB(t)
+	s, err := GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s != defaults() {
+		t.Errorf("settings = %+v, want defaults", s)
+	}
+}
+
+func TestSettings_SaveGeneratesSecretsAndKeepsThem(t *testing.T) {
+	initDB(t)
+	first, err := SaveSettings(enabled())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(first.PrivateKey)
+	if err != nil {
+		t.Fatalf("private key encoding: %v", err)
+	}
+	key, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		t.Fatalf("private key: %v", err)
+	}
+	if got := base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()); got != first.PublicKey {
+		t.Errorf("public key does not match private key")
+	}
+
+	stored, err := GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored != first {
+		t.Errorf("stored = %+v, want %+v", stored, first)
+	}
+	second, err := SaveSettings(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != first {
+		t.Errorf("saving again changed secrets, issued links would break")
+	}
+
+	js, _ := json.Marshal(first)
+	if strings.Contains(string(js), first.PrivateKey) {
+		t.Errorf("private key leaked into JSON")
+	}
+}
+
+func TestSettings_Validate(t *testing.T) {
+	cases := map[string]func(*Settings){
+		"no server name":  func(s *Settings) { s.ServerName = "" },
+		"ip as name":      func(s *Settings) { s.ServerName = "192.0.2.1" },
+		"no transport":    func(s *Settings) { s.RealityEnabled, s.XHTTPEnabled = false, false },
+		"bad port":        func(s *Settings) { s.RealityPort = 70000 },
+		"dest no port":    func(s *Settings) { s.RealityDest = "127.0.0.1" },
+		"same ports":      func(s *Settings) { s.XHTTPPort = s.RealityPort },
+		"path with slash": func(s *Settings) { s.XHTTPPath = "abc/defghij" },
+	}
+	for name, breakIt := range cases {
+		s := enabled()
+		if err := s.fillSecrets(); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Validate(); err != nil {
+			t.Fatalf("base settings invalid: %v", err)
+		}
+		breakIt(&s)
+		if err := s.Validate(); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if err := defaults().Validate(); err != nil {
+		t.Errorf("disabled entry must be savable: %v", err)
+	}
+}
+
+func TestClients_CreateListDelete(t *testing.T) {
+	initDB(t)
+	if _, err := CreateClient("  "); err == nil {
+		t.Error("empty name accepted")
+	}
+	c, err := CreateClient("phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := ListClients()
+	if err != nil || len(list) != 1 || list[0] != *c {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if err := DeleteClient(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteClient(c.ID); err == nil {
+		t.Error("deleting twice must fail")
+	}
+}
+
+type parsed struct {
+	Inbounds []struct {
+		Tag, Listen string
+		Settings    struct {
+			Clients []struct{ ID, Email, Flow string }
+		}
+	}
+	Outbounds []struct{ Tag, Protocol string }
+	Routing   struct {
+		DomainStrategy string
+		Rules          []struct {
+			IP, User    []string
+			OutboundTag string
+		}
+	}
+}
+
+func build(t *testing.T, s Settings, clients []Client) parsed {
+	t.Helper()
+	raw, err := BuildConfig(s, clients)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p parsed
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestBuildConfig(t *testing.T) {
+	s := enabled()
+	if err := s.fillSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	p := build(t, s, []Client{
+		{ID: "on", UUID: "u1", Enabled: true},
+		{ID: "off", UUID: "u2", Enabled: false},
+	})
+
+	if len(p.Inbounds) != 2 {
+		t.Fatalf("inbounds = %d, want 2", len(p.Inbounds))
+	}
+	for _, in := range p.Inbounds {
+		if len(in.Settings.Clients) != 1 || in.Settings.Clients[0].Email != "on" {
+			t.Errorf("%s: clients = %+v, want only the enabled one", in.Tag, in.Settings.Clients)
+		}
+	}
+	if p.Inbounds[0].Settings.Clients[0].Flow != "xtls-rprx-vision" || p.Inbounds[1].Settings.Clients[0].Flow != "" {
+		t.Errorf("flow belongs to Reality only")
+	}
+	if p.Inbounds[1].Listen != "127.0.0.1" {
+		t.Errorf("XHTTP must listen on loopback only, got %s", p.Inbounds[1].Listen)
+	}
+	if p.Outbounds[0].Protocol != "blackhole" {
+		t.Errorf("default outbound must drop traffic, got %s", p.Outbounds[0].Protocol)
+	}
+	first := p.Routing.Rules[0]
+	if first.OutboundTag != "block" || len(first.IP) == 0 || p.Routing.DomainStrategy != "IPOnDemand" {
+		t.Errorf("private ranges must be blocked before any user rule")
+	}
+}
+
+func TestBuildConfig_NoClientsNoUserRule(t *testing.T) {
+	s := enabled()
+	if err := s.fillSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	// A rule with an empty user list would match everyone.
+	if p := build(t, s, nil); len(p.Routing.Rules) != 1 {
+		t.Errorf("rules = %+v, want only the private-range block", p.Routing.Rules)
+	}
+}
+
+func TestShareLinks(t *testing.T) {
+	s := enabled()
+	if err := s.fillSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	l := ShareLinks(s, Client{UUID: "u1", Name: "my phone"})
+
+	r, err := url.Parse(l.Reality)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Host != "vpn.example.com:8443" || r.User.Username() != "u1" ||
+		r.Query().Get("pbk") != s.PublicKey || r.Query().Get("sid") != s.ShortID {
+		t.Errorf("reality link = %s", l.Reality)
+	}
+	if strings.Contains(l.Reality+l.XHTTP, s.PrivateKey) {
+		t.Errorf("private key in a share link")
+	}
+	x, err := url.Parse(l.XHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.Host != "vpn.example.com:443" || x.Query().Get("path") != "/"+s.XHTTPPath {
+		t.Errorf("xhttp link = %s", l.XHTTP)
+	}
+
+	s.XHTTPEnabled = false
+	if l := ShareLinks(s, Client{UUID: "u1"}); l.XHTTP != "" {
+		t.Errorf("link for a disabled transport")
+	}
+}

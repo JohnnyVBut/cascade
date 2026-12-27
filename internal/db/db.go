@@ -874,6 +874,36 @@ ALTER TABLE interfaces ADD COLUMN disable_cookies TEXT;
 ALTER TABLE peers ADD COLUMN persistent_keepalive_v3 TEXT;
 `,
 	},
+	{
+		version: 45,
+		sql: `
+-- Xray entry (VLESS). xray_settings holds a single row (id = 1). Reality and
+-- XHTTP are independent inbounds and may be enabled together.
+-- private_key is stored in plain text, like the WireGuard interface keys.
+CREATE TABLE xray_settings (
+    id              INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled         INTEGER NOT NULL DEFAULT 0,
+    server_name     TEXT    NOT NULL DEFAULT '',
+    reality_enabled INTEGER NOT NULL DEFAULT 1,
+    reality_port    INTEGER NOT NULL DEFAULT 8443,
+    reality_dest    TEXT    NOT NULL DEFAULT '127.0.0.1:443',
+    private_key     TEXT    NOT NULL DEFAULT '',
+    public_key      TEXT    NOT NULL DEFAULT '',
+    short_id        TEXT    NOT NULL DEFAULT '',
+    xhttp_enabled   INTEGER NOT NULL DEFAULT 0,
+    xhttp_port      INTEGER NOT NULL DEFAULT 10444,
+    xhttp_path      TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE TABLE xray_clients (
+    id         TEXT    PRIMARY KEY,
+    name       TEXT    NOT NULL,
+    uuid       TEXT    NOT NULL UNIQUE,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+`,
+	},
 }
 
 func runMigrations(db *sql.DB) error {
