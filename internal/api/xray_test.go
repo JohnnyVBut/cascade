@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JohnnyVBut/cascade/internal/xray"
 )
@@ -28,6 +29,10 @@ exec sleep 60
 func newXrayApp(t *testing.T) *testApp {
 	t.Helper()
 	ta := newTestApp(t)
+	// The fake never listens.
+	previousWait := xrayPortWait
+	xrayPortWait = 100 * time.Millisecond
+	t.Cleanup(func() { xrayPortWait = previousWait })
 	RegisterXray(ta.app.Group("/api", AuthMiddleware))
 
 	bin := filepath.Join(t.TempDir(), "xray")

@@ -15,12 +15,16 @@ package api
 
 import (
 	"sync"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/JohnnyVBut/cascade/internal/peer"
 	"github.com/JohnnyVBut/cascade/internal/xray"
 )
+
+// xrayPortWait bounds how long a change waits for Xray to listen.
+var xrayPortWait = 3 * time.Second
 
 // xrayMu serialises changes, so that a rollback cannot undo another request.
 var xrayMu sync.Mutex
@@ -53,6 +57,26 @@ func xrayState(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
+	return c.JSON(fiber.Map{"settings": s, "status": xray.Get().Status(xrayPorts(s)...)})
+}
+
+func getXray(c *fiber.Ctx) error { return xrayState(c) }
+
+// reloadXray applies the stored state and waits for Xray to open its ports, so
+// that the status read right afterwards does not report them as closed.
+func reloadXray() error {
+	if err := xray.Reload(); err != nil {
+		return err
+	}
+	s, err := xray.GetSettings()
+	if err != nil {
+		return err
+	}
+	xray.Get().WaitForPorts(xrayPortWait, xrayPorts(s)...)
+	return nil
+}
+
+func xrayPorts(s xray.Settings) []int {
 	var ports []int
 	if s.Enabled && s.RealityEnabled {
 		ports = append(ports, s.RealityPort)
@@ -60,10 +84,8 @@ func xrayState(c *fiber.Ctx) error {
 	if s.Enabled && s.XHTTPEnabled {
 		ports = append(ports, s.XHTTPPort)
 	}
-	return c.JSON(fiber.Map{"settings": s, "status": xray.Get().Status(ports...)})
+	return ports
 }
-
-func getXray(c *fiber.Ctx) error { return xrayState(c) }
 
 // applyXraySettings stores next and applies it. If Xray refuses the result,
 // the previous settings are restored so the database matches what is running.
@@ -71,7 +93,7 @@ func applyXraySettings(c *fiber.Ctx, previous, next xray.Settings) error {
 	if _, err := xray.SaveSettings(next); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	if err := xray.Reload(); err != nil {
+	if err := reloadXray(); err != nil {
 		if _, restoreErr := xray.SaveSettings(previous); restoreErr != nil {
 			return fiber.NewError(fiber.StatusInternalServerError,
 				err.Error()+"; restoring previous settings failed: "+restoreErr.Error())
@@ -131,7 +153,7 @@ func restartXray(c *fiber.Ctx) error {
 	xrayMu.Lock()
 	defer xrayMu.Unlock()
 
-	if err := xray.Reload(); err != nil {
+	if err := reloadXray(); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	return xrayState(c)
@@ -181,7 +203,7 @@ func createXrayClient(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	if err := xray.Reload(); err != nil {
+	if err := reloadXray(); err != nil {
 		_ = xray.DeleteClient(cl.ID)
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
@@ -196,7 +218,7 @@ func deleteXrayClient(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, err.Error())
 	}
 	// The client is gone from the database even if Xray could not be reloaded.
-	if err := xray.Reload(); err != nil {
+	if err := reloadXray(); err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError,
 			"client deleted, but Xray still runs the old config: "+err.Error())
 	}

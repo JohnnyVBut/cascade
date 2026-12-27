@@ -244,6 +244,22 @@ func (s *Supervisor) Status(ports ...int) Status {
 	return st
 }
 
+// WaitForPorts waits until all ports accept connections or timeout passes.
+func (s *Supervisor) WaitForPorts(timeout time.Duration, ports ...int) {
+	for deadline := time.Now().Add(timeout); ; {
+		open := 0
+		for _, ok := range s.Status(ports...).Ports {
+			if ok {
+				open++
+			}
+		}
+		if open == len(ports) || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func lastLines(out string, n int, fallback error) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) == 1 && lines[0] == "" {

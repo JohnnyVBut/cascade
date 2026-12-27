@@ -127,3 +127,29 @@ func TestSupervisor_StatusChecksPorts(t *testing.T) {
 		t.Error("closed port reported open")
 	}
 }
+
+func TestSupervisor_WaitForPortsWaitsForALatePort(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+
+	opened := make(chan net.Listener, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		late, _ := net.Listen("tcp", addr)
+		opened <- late
+	}()
+
+	s := newFake(t)
+	s.WaitForPorts(5*time.Second, port)
+	if !s.Status(port).Ports[port] {
+		t.Error("returned before the port opened")
+	}
+	if late := <-opened; late != nil {
+		late.Close()
+	}
+}
