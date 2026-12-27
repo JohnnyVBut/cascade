@@ -1,6 +1,7 @@
 package util
 
 import (
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -31,4 +32,16 @@ func IsValidIP(s string) bool {
 func IsValidCIDR(s string) bool {
 	_, _, err := net.ParseCIDR(s)
 	return err == nil
+}
+
+// DefaultRouteCmd builds the command that installs the default route through a
+// gateway in the given routing table. WireGuard/AmneziaWG interfaces are
+// point-to-point — the kernel rejects "via <ip> onlink" there — so those (and
+// gateways without an IP) get a dev-only route.
+func DefaultRouteCmd(iface, gatewayIP string, table int) string {
+	isWG := strings.HasPrefix(iface, "wg") || strings.HasPrefix(iface, "awg")
+	if isWG || gatewayIP == "" {
+		return fmt.Sprintf("ip route replace default dev %s table %d", iface, table)
+	}
+	return fmt.Sprintf("ip route replace default via %s dev %s onlink table %d", gatewayIP, iface, table)
 }

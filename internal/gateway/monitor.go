@@ -79,12 +79,14 @@ type Monitor struct {
 	mu       sync.RWMutex
 	states   map[string]*monitorState
 	handlers []StatusChangeFunc
+	paths    *probePaths
 }
 
 // NewMonitor creates a Monitor ready for use.
 func NewMonitor() *Monitor {
 	return &Monitor{
 		states: make(map[string]*monitorState),
+		paths:  newProbePaths(),
 	}
 }
 
@@ -170,6 +172,7 @@ func (m *Monitor) Stop(gatewayID string) {
 		delete(m.states, gatewayID)
 	}
 	m.mu.Unlock()
+	m.paths.release(gatewayID)
 
 	if ok {
 		log.Printf("gateway-monitor: %s: stopped", gatewayID)
@@ -326,11 +329,22 @@ func (m *Monitor) probeHTTP(gw Gateway, state *monitorState) {
 	var latencyMs *int
 	var httpCode *int
 
+	// The request must leave through this gateway, not by the server's own
+	// default route: otherwise it says nothing about the gateway.
+	dial := remoteclient.SafeDialContext
+	var pathErr error
+	if probePathsSupported {
+		var mark int
+		if mark, pathErr = m.paths.prepare(gw, state.stopCh); pathErr == nil {
+			dial = remoteclient.SafeDialContextWith(socketMark(mark))
+		}
+	}
+
 	// Use native Go HTTP client with TLS verification disabled (monitoring probe).
 	// SafeDialContext blocks SSRF to RFC1918/loopback/link-local targets.
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // #nosec G402
-		DialContext:     remoteclient.SafeDialContext,
+		DialContext:     dial,
 	}
 	client := &http.Client{Timeout: timeoutDur, Transport: transport}
 
@@ -338,7 +352,10 @@ func (m *Monitor) probeHTTP(gw Gateway, state *monitorState) {
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.URL, nil)
-	if err == nil {
+	if pathErr != nil {
+		// No route through the gateway: a failed probe, never a fallback path.
+		log.Printf("gateway-monitor: %s: HTTP probe: %v", gw.ID, pathErr)
+	} else if err == nil {
 		req.Header.Set("User-Agent", "cascade-monitor/3.0")
 		req.Header.Set("Connection", "close")
 

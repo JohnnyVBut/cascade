@@ -141,8 +141,20 @@ func ValidateRemoteURL(raw string) error {
 // SafeDialContext is called again for the redirect destination and will block
 // an internal address even if the original host was public.
 func SafeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return safeDial(ctx, network, addr, nil)
+}
+
+// SafeDialContextWith is SafeDialContext with an extra hook that configures the
+// socket (for example, sets a routing mark) once the address has passed.
+func SafeDialContextWith(hook func(syscall.RawConn) error) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return safeDial(ctx, network, addr, hook)
+	}
+}
+
+func safeDial(ctx context.Context, network, addr string, hook func(syscall.RawConn) error) (net.Conn, error) {
 	d := net.Dialer{
-		Control: func(network, address string, _ syscall.RawConn) error {
+		Control: func(network, address string, raw syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
 				return err
@@ -153,6 +165,9 @@ func SafeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 			}
 			if isBlockedIP(ip) {
 				return errBlockedAddress(ip.String())
+			}
+			if hook != nil {
+				return hook(raw)
 			}
 			return nil
 		},

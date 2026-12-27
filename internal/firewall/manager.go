@@ -1558,18 +1558,12 @@ type resolvedGW struct {
 }
 
 // pbrDefaultRouteCmd builds the "ip route replace default ..." command that
-// installs a PBR rule's active route in table fwmark. WireGuard/AmneziaWG
-// interfaces are point-to-point — the kernel rejects "via <ip> onlink" with
-// "Nexthop has invalid gateway" — so those (and gateways without an IP) use a
-// dev-only route. Every path that (re)writes this route must go through here:
-// a failover/restore that used "via ... onlink" against a wg gateway failed
-// silently and left the table pinned to a dead or blackholed next hop.
+// installs a PBR rule's active route in table fwmark. Every path that (re)writes
+// this route must go through here: a failover/restore that used "via ... onlink"
+// against a wg gateway failed silently and left the table pinned to a dead or
+// blackholed next hop. The gateway monitor probes through the same command.
 func pbrDefaultRouteCmd(gw resolvedGW, fwmark int) string {
-	isWG := strings.HasPrefix(gw.iface, "wg") || strings.HasPrefix(gw.iface, "awg")
-	if isWG || gw.gatewayIP == "" {
-		return fmt.Sprintf("ip route replace default dev %s table %d", gw.iface, fwmark)
-	}
-	return fmt.Sprintf("ip route replace default via %s dev %s onlink table %d", gw.gatewayIP, gw.iface, fwmark)
+	return util.DefaultRouteCmd(gw.iface, gw.gatewayIP, fwmark)
 }
 
 // resolveGateway finds the active gateway for a PBR rule.
