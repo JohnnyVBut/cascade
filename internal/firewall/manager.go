@@ -1269,6 +1269,22 @@ func (m *Manager) applyRoutingForRule(rule *Rule) error {
 
 	fwmark := *rule.Fwmark
 
+	// A VLESS link interface vanishes whenever its process restarts, and its
+	// routes with it. Without a fallback the traffic would leave by the
+	// server's own default route, so drop it instead. The rule must be in
+	// place even if the interface is not there yet.
+	if cmd := linkFallbackCmd(gw.iface, fwmark, rule.FallbackToDefault); cmd != "" {
+		if _, err := util.Exec(cmd, 10*time.Second, true); err != nil {
+			return fmt.Errorf("ip route blackhole: %w", err)
+		}
+		if !m.ipRuleExists(fwmark) {
+			add := fmt.Sprintf("ip rule add fwmark %d lookup %d priority %d", fwmark, fwmark, 1000+rule.Order*10)
+			if _, err := util.Exec(add, 10*time.Second, true); err != nil {
+				return fmt.Errorf("ip rule add: %w", err)
+			}
+		}
+	}
+
 	cmd := pbrDefaultRouteCmd(gw, fwmark)
 	if _, err := util.Exec(cmd, 10*time.Second, true); err != nil {
 		return fmt.Errorf("ip route replace: %w", err)
@@ -1564,6 +1580,16 @@ type resolvedGW struct {
 // blackholed next hop. The gateway monitor probes through the same command.
 func pbrDefaultRouteCmd(gw resolvedGW, fwmark int) string {
 	return util.DefaultRouteCmd(gw.iface, gw.gatewayIP, fwmark)
+}
+
+// linkFallbackCmd returns the command that keeps traffic of a rule routed over a
+// VLESS link from leaking while the link interface is missing. Rules that allow
+// falling back to the default route keep that behaviour.
+func linkFallbackCmd(iface string, table int, fallbackToDefault bool) string {
+	if fallbackToDefault || !strings.HasPrefix(iface, "vless") {
+		return ""
+	}
+	return fmt.Sprintf("ip route replace blackhole default metric 1000 table %d", table)
 }
 
 // resolveGateway finds the active gateway for a PBR rule.

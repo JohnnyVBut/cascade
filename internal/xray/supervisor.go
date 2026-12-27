@@ -33,6 +33,10 @@ type Supervisor struct {
 	dir        string
 	minBackoff time.Duration
 
+	// onStart runs after every start of the process, restarts included. Its
+	// context ends with that process, and Stop waits for it to return.
+	onStart func(context.Context)
+
 	op sync.Mutex // serialises Apply and Stop
 
 	mu       sync.Mutex // guards the fields below
@@ -182,7 +186,19 @@ func (s *Supervisor) runOnce(ctx context.Context) error {
 	}
 	s.setPID(cmd.Process.Pid)
 	defer s.setPID(0)
-	return cmd.Wait()
+	if s.onStart == nil {
+		return cmd.Wait()
+	}
+	hookCtx, endHook := context.WithCancel(ctx)
+	hookDone := make(chan struct{})
+	go func() {
+		defer close(hookDone)
+		s.onStart(hookCtx)
+	}()
+	err := cmd.Wait()
+	endHook()
+	<-hookDone
+	return err
 }
 
 func (s *Supervisor) appendLog(line string) {

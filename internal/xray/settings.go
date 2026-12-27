@@ -62,9 +62,7 @@ func (s Settings) Validate() error {
 		if !validPort(s.RealityPort) {
 			return errors.New("realityPort must be 1-65535")
 		}
-		host, port, err := net.SplitHostPort(s.RealityDest)
-		n, convErr := strconv.Atoi(port)
-		if err != nil || host == "" || convErr != nil || !validPort(n) {
+		if !validHostPort(s.RealityDest) {
 			return errors.New("realityDest must be host:port")
 		}
 		if s.PrivateKey == "" || s.PublicKey == "" || !shortIDRe.MatchString(s.ShortID) {
@@ -86,6 +84,12 @@ func (s Settings) Validate() error {
 }
 
 func validPort(p int) bool { return p >= 1 && p <= 65535 }
+
+func validHostPort(hostPort string) bool {
+	host, port, err := net.SplitHostPort(hostPort)
+	n, convErr := strconv.Atoi(port)
+	return err == nil && host != "" && convErr == nil && validPort(n)
+}
 
 // GetSettings returns the stored settings, or the defaults if none were saved.
 func GetSettings() (Settings, error) {

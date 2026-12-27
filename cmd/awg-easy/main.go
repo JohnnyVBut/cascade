@@ -312,9 +312,20 @@ func main() {
 	// Xray entry — after routing and NAT are restored. A failure here must not
 	// stop Cascade: the error is shown on the Xray page.
 	xray.Init(cfg.DataDir)
+	// Routes through a link interface disappear with it: put them back after
+	// every start of the link process.
+	xray.OnLinksUp(func() {
+		if err := fwMgr.RebuildChains(); err != nil {
+			log.Printf("xray-links: firewall rebuild: %v", err)
+		}
+		rmgr.RestoreAll()
+	})
 	go func() {
 		if err := xray.Reload(); err != nil {
 			log.Printf("xray: %v", err)
+		}
+		if err := xray.ReloadLinks(); err != nil {
+			log.Printf("xray-links: %v", err)
 		}
 	}()
 	nat.SetInstance(natMgr)

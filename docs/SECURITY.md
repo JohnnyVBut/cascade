@@ -233,6 +233,9 @@ or environment variable, never in plaintext files or version control.
   XHTTP listens on loopback only; its secret path is weaker than Reality keys, and a
   probe of the path answers differently from the decoy site.
 - Xray runs with MPTCP disabled (`GODEBUG=multipathtcp=0`).
+- Server links: the exit side trusts the other server with the internet and with the
+  listed private networks only; loopback and link-local can never be listed. A
+  listening link opens its own port. Link keys and UUIDs are stored in plain text.
 
 ---
 

@@ -904,6 +904,35 @@ CREATE TABLE xray_clients (
 );
 `,
 	},
+	{
+		version: 46,
+		sql: `
+-- VLESS links between servers (internal/xray). One row is this server's half of
+-- one connection. mode says who connects; send / accept say which way traffic
+-- goes. idx names the interface (vless<idx>) and its /30. Secrets are stored in
+-- plain text, like WireGuard keys.
+CREATE TABLE xray_links (
+    id               TEXT    PRIMARY KEY,
+    name             TEXT    NOT NULL,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    idx              INTEGER NOT NULL UNIQUE,
+    mode             TEXT    NOT NULL,            -- 'listen' | 'dial'
+    address          TEXT    NOT NULL DEFAULT '', -- dial: the remote server
+    port             INTEGER NOT NULL,
+    server_name      TEXT    NOT NULL,            -- SNI
+    dest             TEXT    NOT NULL DEFAULT '', -- listen: where strangers go
+    private_key      TEXT    NOT NULL DEFAULT '', -- listen only
+    public_key       TEXT    NOT NULL,
+    short_id         TEXT    NOT NULL,
+    uuid_forward     TEXT    NOT NULL,            -- traffic dialer -> listener
+    uuid_reverse     TEXT    NOT NULL,            -- traffic listener -> dialer
+    send             INTEGER NOT NULL DEFAULT 0,
+    accept           INTEGER NOT NULL DEFAULT 0,
+    allowed_networks TEXT    NOT NULL DEFAULT '', -- private CIDRs the remote may reach
+    created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+`,
+	},
 }
 
 func runMigrations(db *sql.DB) error {

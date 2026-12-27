@@ -1,6 +1,7 @@
 package xray
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -155,6 +156,7 @@ func TestSupervisor_WaitForPortsWaitsForALatePort(t *testing.T) {
 }
 
 func TestService_ClientsAndLinksRunIndependently(t *testing.T) {
+	initDB(t) // the link start hook reads the stored links
 	bin := filepath.Join(t.TempDir(), "xray")
 	if err := os.WriteFile(bin, []byte(fakeXray), 0o755); err != nil {
 		t.Fatal(err)
@@ -193,5 +195,24 @@ func TestService_ClientsAndLinksRunIndependently(t *testing.T) {
 	Shutdown()
 	if Get().Status().Running || Tunnels().Status().Running {
 		t.Error("still running after Shutdown")
+	}
+}
+
+func TestSupervisor_StopWaitsForTheStartHook(t *testing.T) {
+	s := newFake(t)
+	started, finished := make(chan struct{}), false
+	s.onStart = func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(100 * time.Millisecond)
+		finished = true
+	}
+	if err := s.Apply([]byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	s.Stop()
+	if !finished {
+		t.Error("Stop returned while the start hook was still running")
 	}
 }

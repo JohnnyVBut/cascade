@@ -1,6 +1,7 @@
 package xray
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 )
@@ -19,6 +20,9 @@ func Init(dataDir string) {
 	sup = NewSupervisor(bin, filepath.Join(dataDir, "xray"))
 	tunnels = NewSupervisor(bin, filepath.Join(dataDir, "xray-links"))
 	tunnels.name = "xray-links"
+	tunnels.onStart = func(ctx context.Context) {
+		setUpLinkInterfaces(runCommand, func(name string) bool { return waitForInterface(ctx, name) })
+	}
 }
 
 // Get returns the supervisor of the client entry, or nil before Init.
