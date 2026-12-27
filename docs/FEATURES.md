@@ -347,6 +347,14 @@ Per-IP bandwidth enforcement for groups of VPN clients using Linux Traffic Contr
 
 ---
 
+## Xray Entry (VLESS) 🆕
+
+- Client entry over VLESS: Reality and/or XHTTP behind Caddy
+- Clients with share links and QR codes, process status and log
+- Admin only; per-client exit and speed limits are not implemented yet
+
+---
+
 ## Planned / Not Yet Implemented
 
 | Feature | Status |

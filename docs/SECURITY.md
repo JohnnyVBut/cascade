@@ -222,6 +222,20 @@ or environment variable, never in plaintext files or version control.
 
 ---
 
+## Xray entry (VLESS)
+
+- Off by default. All `/api/xray/*` routes require the admin role.
+- Clients cannot reach loopback, private, link-local or CGNAT addresses (Cascade
+  runs in the host network). Traffic no rule claims is dropped.
+- Reality private key and client UUIDs are stored in plain text in SQLite, like
+  WireGuard keys; database backups contain them. QR images are sent with `no-store`.
+- Reality listens on its own port, which must be opened in the host firewall.
+  XHTTP listens on loopback only; its secret path is weaker than Reality keys, and a
+  probe of the path answers differently from the decoy site.
+- Xray runs with MPTCP disabled (`GODEBUG=multipathtcp=0`).
+
+---
+
 ## Roadmap
 
 | Priority | Feature | Description |

@@ -837,11 +837,13 @@ fi
 echo ""
 echo -e "${B}── Step 9: Caddy reverse proxy${N}"
 
-# Write Caddy .env
+# Write Caddy .env, keeping the Xray XHTTP lines added by the administrator
+XRAY_LINES=$(grep -E '^XRAY_(PATH|PORT)=' "$CADDY_DIR/.env" 2>/dev/null || true)
 cat > "$CADDY_DIR/.env" << EOF
 ADMIN_PATH=${ADMIN_PATH}
 CASCADE_PORT=${CASCADE_PORT}
 EOF
+[[ -n "$XRAY_LINES" ]] && echo "$XRAY_LINES" >> "$CADDY_DIR/.env"
 chmod 600 "$CADDY_DIR/.env"
 
 info "Starting Caddy..."

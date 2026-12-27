@@ -2,6 +2,8 @@
 #
 # Environment variables (set in .env):
 #   ADMIN_PATH   — random hidden path segment, e.g. "a8f3k2m9p7"
+#   XRAY_PATH    — optional: secret XHTTP path shown on the Xray page
+#   XRAY_PORT    — optional: local XHTTP port (default 10444)
 #
 # TLS certs are managed by acme.sh (see scripts/acme-install.sh):
 #   /etc/ssl/cascade/server.crt
@@ -69,6 +71,15 @@ https://:443 {
     #
     handle_path /{$ADMIN_PATH}/* {
         reverse_proxy 127.0.0.1:{$CASCADE_PORT}
+    }
+
+    # ── Xray XHTTP (VLESS entry) ──────────────────────────────────────────────
+    # Inactive until XRAY_PATH is set: the fallback values cannot match the
+    # whole site. flush_interval -1 disables buffering, which breaks XHTTP.
+    handle /{$XRAY_PATH:xray-off}/* {
+        reverse_proxy h2c://127.0.0.1:{$XRAY_PORT:10444} {
+            flush_interval -1
+        }
     }
 
     # One-time peer config download links — public, no admin path prefix.

@@ -32,6 +32,24 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     ./cmd/awg-easy
 
 # ============================================================
+# Xray-core for the VLESS entry (internal/xray): a pinned release, verified by
+# SHA-256. 26.11.9 is the version tried on the test stand (plans/xray-entry.md).
+# ============================================================
+FROM alpine:3.20 AS xray
+
+ARG XRAY_VERSION=26.11.9
+RUN set -eu; \
+    case "$(apk --print-arch)" in \
+      x86_64)  asset=64;        sha=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82 ;; \
+      aarch64) asset=arm64-v8a; sha=64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be ;; \
+      *) echo "unsupported architecture" >&2; exit 1 ;; \
+    esac; \
+    wget -q -O /tmp/xray.zip "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-${asset}.zip"; \
+    echo "${sha}  /tmp/xray.zip" | sha256sum -c -; \
+    unzip -q /tmp/xray.zip xray -d /out; \
+    chmod 755 /out/xray
+
+# ============================================================
 # Stage 2: Runtime image
 # Base: amneziawg-go (has awg-quick, awg, wg-quick, wg tools)
 # Intentionally unpinned. In Kernel module run mode, the `awg` CLI's netlink
@@ -88,6 +106,7 @@ RUN ln -sf /sbin/iptables-legacy         /sbin/iptables && \
 
 # Copy the static Go binary and entrypoint from build stage
 COPY --from=builder /app/cascade /usr/local/bin/cascade
+COPY --from=xray /out/xray /usr/local/bin/xray
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
