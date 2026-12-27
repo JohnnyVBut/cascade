@@ -649,6 +649,37 @@ find "$DEST" -name "*.tar.gz.enc" -mtime +30 -delete
 
 ---
 
+## Xray: вход VLESS
+
+Все маршруты доступны только администратору (иначе `403`).
+
+| Метод | Путь | Тело | Ответ |
+|-------|------|------|-------|
+| `GET` | `/api/xray` | | `{ settings, status }` |
+| `PUT` | `/api/xray` | часть настроек | `{ settings, status }` |
+| `POST` | `/api/xray/regenerate` | `{ "what": "keys" \| "path" }` | `{ settings, status }` |
+| `POST` | `/api/xray/restart` | | `{ settings, status }` |
+| `GET` | `/api/xray/logs` | | `{ lines: [...] }` |
+| `GET` | `/api/xray/clients` | | `{ clients: [{ id, name, uuid, enabled, links }] }` |
+| `POST` | `/api/xray/clients` | `{ "name": "phone" }` | `201 { client }` |
+| `DELETE` | `/api/xray/clients/:id` | | `204` |
+
+`settings`: `enabled`, `serverName`, `realityEnabled`, `realityPort`, `realityDest`,
+`publicKey`, `shortId`, `xhttpEnabled`, `xhttpPort`, `xhttpPath`. Приватный ключ не
+возвращается; `publicKey`, `shortId` и `xhttpPath` создаёт сервер, в `PUT` они
+игнорируются.
+
+`status`: `running`, `pid`, `restarts`, `lastError`, `ports` (порт → принимает ли
+соединения).
+
+`PUT` и `regenerate` применяют настройки сразу. Если Xray отклоняет получившийся
+конфиг, прежние настройки восстанавливаются, а ответ `400` содержит сообщение Xray.
+После `regenerate` выданные ранее ссылки перестают работать. Создание и удаление
+клиента перезапускает Xray и рвёт активные соединения. Пока вход выключен, `links`
+(`reality`, `xhttp`) пусты.
+
+---
+
 ## Заглушки совместимости (Compat Stubs)
 
 Эндпоинты из Node.js-версии, сохранённые для совместимости с фронтендом. Только чтение, возвращают безопасные дефолты.
