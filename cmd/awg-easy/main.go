@@ -272,6 +272,12 @@ func main() {
 			return nil
 		}
 		out := []firewall.XrayClient{}
+		// DNS queries of the clients are routed like one more client.
+		if s, err := xray.GetSettings(); err == nil {
+			if mark, gatewayID, groupID, ok := s.DNSRoute(); ok {
+				out = append(out, firewall.XrayClient{ID: "dns", Name: "DNS", Mark: mark, Gateway: gatewayID, Group: groupID})
+			}
+		}
 		for _, c := range clients {
 			fc := firewall.XrayClient{ID: c.ID, Name: c.Name, Mark: c.Mark, Rules: c.Exit == xray.ExitRules}
 			switch c.Exit {

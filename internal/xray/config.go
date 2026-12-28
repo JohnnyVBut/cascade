@@ -70,15 +70,34 @@ func BuildConfig(s Settings, clients []Client) ([]byte, error) {
 	}
 	rules = append(rules, markedRules...)
 
-	return json.MarshalIndent(obj{
+	direct := obj{"tag": "direct", "protocol": "freedom"}
+	outbounds := append([]obj{{"tag": "block", "protocol": "blackhole"}, direct}, marked...)
+	var dns obj
+	if mark, _, _, ok := s.DNSRoute(); ok {
+		// Xray resolves names itself (instead of the server's resolver) and its
+		// queries leave through the chosen gateway only.
+		dns = obj{"tag": "dns-query", "servers": []string{"tcp://1.1.1.1", "tcp://8.8.8.8"}, "queryStrategy": "UseIPv4"}
+		// "Force", not "Use": "Use" silently falls back to the server's resolver
+		// when the query fails, which is the leak this setting exists to stop.
+		direct["settings"] = obj{"domainStrategy": "ForceIPv4"}
+		for _, o := range marked {
+			o["settings"] = obj{"domainStrategy": "ForceIPv4"}
+		}
+		outbounds = append(outbounds, obj{"tag": "dns-exit", "protocol": "freedom",
+			"streamSettings": obj{"sockopt": obj{"mark": mark}}})
+		rules = append([]obj{{"type": "field", "inboundTag": []string{"dns-query"}, "outboundTag": "dns-exit"}}, rules...)
+	}
+
+	config := obj{
 		"log":      obj{"loglevel": "warning"},
 		"inbounds": inbounds,
 		// The first outbound is Xray's default: anything no rule claims is dropped.
-		"outbounds": append([]obj{
-			{"tag": "block", "protocol": "blackhole"},
-			{"tag": "direct", "protocol": "freedom"},
-		}, marked...),
+		"outbounds": outbounds,
 		// IPOnDemand resolves domain names so that they cannot bypass the ip rule.
 		"routing": obj{"domainStrategy": "IPOnDemand", "rules": rules},
-	}, "", "  ")
+	}
+	if dns != nil {
+		config["dns"] = dns
+	}
+	return json.MarshalIndent(config, "", "  ")
 }

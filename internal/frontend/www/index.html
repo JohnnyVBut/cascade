@@ -5080,6 +5080,15 @@
                 <label>Local port <input type="number" v-model="xraySettings.xhttpPort" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
                 <div v-if="xraySettings.xhttpPath" style="margin-top:6px;">Secret path: <code>/{{ xraySettings.xhttpPath }}</code> — put <code>XRAY_PATH={{ xraySettings.xhttpPath }}</code> into <code>deploy/caddy/.env</code> and recreate Caddy.</div>
               </div>
+              <label class="text-sm text-gray-500 dark:text-neutral-400">DNS for VLESS clients
+                <select :value="xraySettings.dnsExitId ? xraySettings.dnsExit + ':' + xraySettings.dnsExitId : 'server'"
+                  @change="setXrayDns($event.target.value)"
+                  class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+                  <option value="server">This server's resolver</option>
+                  <option v-for="g in gateways" :key="g.id" :value="'gateway:' + g.id">Through gateway: {{ g.name }}</option>
+                  <option v-for="g in gatewayGroups" :key="g.id" :value="'group:' + g.id">Through group: {{ g.name }}</option>
+                </select>
+              </label>
               <div class="flex gap-2" style="flex-wrap:wrap;">
                 <button @click="saveXray" :disabled="xrayBusy" class="px-4 py-2 bg-green-600 text-white rounded text-sm font-medium transition">Save and apply</button>
                 <button @click="regenerateXray('keys')" :disabled="xrayBusy" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">New Reality keys</button>

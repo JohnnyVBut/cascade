@@ -30,6 +30,32 @@ type Settings struct {
 	XHTTPEnabled bool   `json:"xhttpEnabled"`
 	XHTTPPort    int    `json:"xhttpPort"` // loopback only; the web server proxies to it
 	XHTTPPath    string `json:"xhttpPath"` // without the leading slash
+
+	// DNSExit is DNSServer, ExitGateway or ExitGroup: with a gateway or group,
+	// Xray resolves names itself and sends the queries there.
+	DNSExit   string `json:"dnsExit"`
+	DNSExitID string `json:"dnsExitId"`
+}
+
+// DNSServer leaves name resolution to the server's resolver.
+const DNSServer = "server"
+
+// dnsMark is the mark of DNS queries sent through a gateway. Client marks in
+// that range start at exitMarkBase+1.
+const dnsMark = exitMarkBase
+
+// DNSRoute returns the firewall mark and target of client DNS queries, or ok
+// false when the server's resolver is used.
+func (s Settings) DNSRoute() (mark int, gatewayID, groupID string, ok bool) {
+	switch {
+	case !s.Enabled || s.DNSExitID == "":
+		return 0, "", "", false
+	case s.DNSExit == ExitGateway:
+		return dnsMark, s.DNSExitID, "", true
+	case s.DNSExit == ExitGroup:
+		return dnsMark, "", s.DNSExitID, true
+	}
+	return 0, "", "", false
 }
 
 var (
@@ -44,6 +70,7 @@ func defaults() Settings {
 		RealityPort:    8443,
 		RealityDest:    "127.0.0.1:443",
 		XHTTPPort:      10444,
+		DNSExit:        DNSServer,
 	}
 }
 
@@ -51,6 +78,15 @@ func defaults() Settings {
 func (s Settings) Validate() error {
 	if !s.Enabled {
 		return nil
+	}
+	switch s.DNSExit {
+	case DNSServer:
+	case ExitGateway, ExitGroup:
+		if s.DNSExitID == "" {
+			return errors.New("choose the gateway or group for DNS")
+		}
+	default:
+		return errors.New(`dnsExit must be "server", "gateway" or "group"`)
 	}
 	if !serverNameRe.MatchString(s.ServerName) {
 		return errors.New("serverName must be a domain name")
@@ -96,10 +132,12 @@ func GetSettings() (Settings, error) {
 	s := defaults()
 	err := db.DB().QueryRow(`
 		SELECT enabled, server_name, reality_enabled, reality_port, reality_dest,
-		       private_key, public_key, short_id, xhttp_enabled, xhttp_port, xhttp_path
+		       private_key, public_key, short_id, xhttp_enabled, xhttp_port, xhttp_path,
+		       dns_exit, dns_exit_id
 		  FROM xray_settings WHERE id = 1`).Scan(
 		&s.Enabled, &s.ServerName, &s.RealityEnabled, &s.RealityPort, &s.RealityDest,
-		&s.PrivateKey, &s.PublicKey, &s.ShortID, &s.XHTTPEnabled, &s.XHTTPPort, &s.XHTTPPath)
+		&s.PrivateKey, &s.PublicKey, &s.ShortID, &s.XHTTPEnabled, &s.XHTTPPort, &s.XHTTPPath,
+		&s.DNSExit, &s.DNSExitID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return defaults(), nil
 	}
@@ -115,16 +153,26 @@ func SaveSettings(s Settings) (Settings, error) {
 	if err := s.fillSecrets(); err != nil {
 		return Settings{}, err
 	}
+	if s.DNSExit == "" || s.DNSExit == DNSServer {
+		s.DNSExit, s.DNSExitID = DNSServer, ""
+	}
 	if err := s.Validate(); err != nil {
 		return Settings{}, err
+	}
+	if s.DNSExit != DNSServer {
+		if err := requireTarget(s.DNSExit, s.DNSExitID); err != nil {
+			return Settings{}, err
+		}
 	}
 	_, err := db.DB().Exec(`
 		INSERT OR REPLACE INTO xray_settings
 		  (id, enabled, server_name, reality_enabled, reality_port, reality_dest,
-		   private_key, public_key, short_id, xhttp_enabled, xhttp_port, xhttp_path)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   private_key, public_key, short_id, xhttp_enabled, xhttp_port, xhttp_path,
+		   dns_exit, dns_exit_id)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.Enabled, s.ServerName, s.RealityEnabled, s.RealityPort, s.RealityDest,
-		s.PrivateKey, s.PublicKey, s.ShortID, s.XHTTPEnabled, s.XHTTPPort, s.XHTTPPath)
+		s.PrivateKey, s.PublicKey, s.ShortID, s.XHTTPEnabled, s.XHTTPPort, s.XHTTPPath,
+		s.DNSExit, s.DNSExitID)
 	if err != nil {
 		return Settings{}, fmt.Errorf("xray.SaveSettings: %w", err)
 	}

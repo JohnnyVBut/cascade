@@ -290,3 +290,72 @@ func TestSetClientExit(t *testing.T) {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 }
+
+func TestBuildConfig_DNSThroughGateway(t *testing.T) {
+	s := enabled()
+	if err := s.fillSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	clients := []Client{{ID: "c", UUID: "u", Enabled: true}, {ID: "r", UUID: "v", Enabled: true, Exit: ExitRules, Mark: 0x10001}}
+	raw, err := BuildConfig(s, clients)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "dns-query") {
+		t.Error("the server's resolver is the default")
+	}
+
+	s.DNSExit, s.DNSExitID = ExitGateway, "g1"
+	if raw, err = BuildConfig(s, clients); err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		DNS       struct{ Tag string }
+		Outbounds []struct {
+			Tag            string
+			Settings       struct{ DomainStrategy string }
+			StreamSettings struct{ Sockopt struct{ Mark int } }
+		}
+		Routing struct {
+			Rules []struct {
+				InboundTag  []string
+				OutboundTag string
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.DNS.Tag != "dns-query" || p.Routing.Rules[0].OutboundTag != "dns-exit" || p.Routing.Rules[0].InboundTag[0] != "dns-query" {
+		t.Errorf("DNS queries must be routed first: %+v", p.Routing.Rules)
+	}
+	for _, o := range p.Outbounds {
+		if o.Tag == "dns-exit" && o.StreamSettings.Sockopt.Mark != 0x20000 {
+			t.Errorf("mark = %d", o.StreamSettings.Sockopt.Mark)
+		}
+		if (o.Tag == "direct" || strings.HasPrefix(o.Tag, "exit-")) && o.Settings.DomainStrategy != "ForceIPv4" {
+			t.Error("direct clients must not use the server's resolver either")
+		}
+	}
+}
+
+func TestSettings_DNSExit(t *testing.T) {
+	initDB(t)
+	s := enabled()
+	s.DNSExit, s.DNSExitID = ExitGateway, "missing"
+	if _, err := SaveSettings(s); err == nil {
+		t.Error("unknown gateway accepted")
+	}
+	s.DNSExit = "nowhere"
+	if _, err := SaveSettings(s); err == nil {
+		t.Error("unknown kind accepted")
+	}
+	s.DNSExit, s.DNSExitID = "", ""
+	saved, err := SaveSettings(s)
+	if err != nil || saved.DNSExit != DNSServer {
+		t.Fatalf("%+v, %v", saved, err)
+	}
+	if _, _, _, ok := saved.DNSRoute(); ok {
+		t.Error("no route for the server's resolver")
+	}
+}

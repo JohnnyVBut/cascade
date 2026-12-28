@@ -942,6 +942,15 @@ ALTER TABLE xray_clients ADD COLUMN exit    TEXT NOT NULL DEFAULT 'direct';
 ALTER TABLE xray_clients ADD COLUMN exit_id TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		version: 48,
+		sql: `
+-- Where the DNS queries of VLESS clients go: 'server' (the server's resolver),
+-- 'gateway' or 'group' (dns_exit_id names it).
+ALTER TABLE xray_settings ADD COLUMN dns_exit    TEXT NOT NULL DEFAULT 'server';
+ALTER TABLE xray_settings ADD COLUMN dns_exit_id TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func runMigrations(db *sql.DB) error {

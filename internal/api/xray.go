@@ -98,6 +98,10 @@ func applyXraySettings(c *fiber.Ctx, previous, next xray.Settings) error {
 	if _, err := xray.SaveSettings(next); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
+	// The route for DNS queries must exist before Xray starts sending them.
+	if err := rebuildClientRoutes(); err != nil {
+		log.Printf("xray: routes after saving settings: %v", err)
+	}
 	if err := reloadXray(); err != nil {
 		if _, restoreErr := xray.SaveSettings(previous); restoreErr != nil {
 			return fiber.NewError(fiber.StatusInternalServerError,

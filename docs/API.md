@@ -667,7 +667,8 @@ find "$DEST" -name "*.tar.gz.enc" -mtime +30 -delete
 | `GET` | `/api/xray/clients/:id/qrcode.svg?transport=reality\|xhttp` | | картинка SVG |
 
 `settings`: `enabled`, `serverName`, `realityEnabled`, `realityPort`, `realityDest`,
-`publicKey`, `shortId`, `xhttpEnabled`, `xhttpPort`, `xhttpPath`. Приватный ключ не
+`publicKey`, `shortId`, `xhttpEnabled`, `xhttpPort`, `xhttpPath`, `dnsExit`
+(`server` | `gateway` | `group`), `dnsExitId`. Приватный ключ не
 возвращается; `publicKey`, `shortId` и `xhttpPath` создаёт сервер, в `PUT` они
 игнорируются.
 

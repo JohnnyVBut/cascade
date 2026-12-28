@@ -5176,6 +5176,8 @@ async loadXray() {
         realityDest: s.realityDest.trim(),
         xhttpEnabled: s.xhttpEnabled,
         xhttpPort: Number(s.xhttpPort),
+        dnsExit: s.dnsExit,
+        dnsExitId: s.dnsExitId,
       }), 'Xray settings applied');
     },
 
@@ -5205,7 +5207,13 @@ async loadXray() {
       }, 'Client created');
     },
 
-setXrayExit(client, value) {
+    setXrayDns(value) {
+      const [exit, exitId = ''] = value.split(':');
+      this.xraySettings.dnsExit = exit;
+      this.xraySettings.dnsExitId = exitId;
+    },
+
+    setXrayExit(client, value) {
       const [exit, exitId = ''] = value.split(':');
       return this.xrayAction(() => this.api.setXrayClientExit(client.id, exit, exitId), 'Exit changed');
     },

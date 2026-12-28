@@ -103,25 +103,15 @@ func DeleteClient(id string) error {
 
 // SetClientExit changes where a client's traffic leaves.
 func SetClientExit(id, exit, exitID string) error {
-	table := ""
 	switch exit {
 	case ExitDirect, ExitRules:
 		exitID = ""
-	case ExitGateway:
-		table = "gateways"
-	case ExitGroup:
-		table = "gateway_groups"
+	case ExitGateway, ExitGroup:
+		if err := requireTarget(exit, exitID); err != nil {
+			return err
+		}
 	default:
 		return errors.New(`exit must be "direct", "rules", "gateway" or "group"`)
-	}
-	if table != "" {
-		var n int
-		if err := db.DB().QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE id = ?`, exitID).Scan(&n); err != nil {
-			return fmt.Errorf("xray.SetClientExit: %w", err)
-		}
-		if n == 0 {
-			return fmt.Errorf("the chosen %s does not exist", exit)
-		}
 	}
 	res, err := db.DB().Exec(`UPDATE xray_clients SET exit = ?, exit_id = ? WHERE id = ?`, exit, exitID, id)
 	if err != nil {
@@ -129,6 +119,22 @@ func SetClientExit(id, exit, exitID string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errors.New("client not found")
+	}
+	return nil
+}
+
+// requireTarget checks that the gateway or gateway group exists.
+func requireTarget(kind, id string) error {
+	table := "gateways"
+	if kind == ExitGroup {
+		table = "gateway_groups"
+	}
+	var n int
+	if err := db.DB().QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE id = ?`, id).Scan(&n); err != nil {
+		return fmt.Errorf("xray: look up %s: %w", kind, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("the chosen %s does not exist", kind)
 	}
 	return nil
 }
