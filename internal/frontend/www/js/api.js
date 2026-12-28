@@ -1288,6 +1288,15 @@ class API {
 
   async deleteXrayClient(id) { return this.call({ method: 'delete', path: `/xray/clients/${id}` }); }
 
+  // ── Server links over VLESS ────────────────────────────────────────────────
+  // Pairing always starts from this server; the other one is reached via Remotes.
+
+  linksCall(remoteId, method, path, body) {
+    return remoteId
+      ? this.callLocal({ method, path: `/remotes/${remoteId}/proxy${path}`, body })
+      : this.callLocal({ method, path, body });
+  }
+
     // ── Metrics ────────────────────────────────────────────────────────────────
 
   async getMetrics() {

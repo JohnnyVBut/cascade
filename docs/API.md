@@ -679,6 +679,22 @@ find "$DEST" -name "*.tar.gz.enc" -mtime +30 -delete
 клиента перезапускает Xray и рвёт активные соединения. Пока вход выключен, `links`
 (`reality`, `xhttp`) пусты.
 
+### Линки между серверами (VLESS между двумя Cascade)
+
+| Метод | Путь | Тело | Ответ |
+|-------|------|------|-------|
+| `GET` | `/api/xray/links` | | `{ links, status }` |
+| `POST` | `/api/xray/links` | `{ mode: "listen", name, port, serverName, dest, send, accept, allowedNetworks }` или `{ mode: "dial", name, params, allowedNetworks }` | `201 { link }` |
+| `PATCH` | `/api/xray/links/:id` | `{ enabled }` | `{ links, status }` |
+| `DELETE` | `/api/xray/links/:id` | | `204` |
+| `GET` | `/api/xray/links/:id/peer-params?address=` | | `{ params }` — учётные данные для подключающегося сервера |
+| `GET` | `/api/xray/links/logs` | | `{ lines }` |
+
+Каждый сервер хранит свою половину. `mode` — кто подключается; `send` — трафик этого
+сервера идёт в линк (интерфейс `vless<N>`), `accept` — другой сервер выходит через этот;
+`allowedNetworks` — частные IPv4-сети, доступные ему (loopback и link-local отклоняются).
+Направления подключающейся половины берутся из `params`.
+
 ---
 
 ## Заглушки совместимости (Compat Stubs)

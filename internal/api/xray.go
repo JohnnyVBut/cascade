@@ -49,6 +49,7 @@ func RegisterXray(api fiber.Router) {
 	g.Get("/clients", listXrayClients)
 	g.Post("/clients", createXrayClient)
 	g.Delete("/clients/:id", deleteXrayClient)
+	registerXrayLinks(g)
 	g.Get("/clients/:id/qrcode.svg", getXrayClientQR)
 }
 

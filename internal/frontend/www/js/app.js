@@ -157,6 +157,7 @@ new Vue({
       { id: 'diagnostics',      label: 'Diagnostics' },
       { id: 'remotes',          label: 'Remotes' },
       { id: 'xray',             label: 'Xray' },
+      { id: 'links',            label: 'Server Links' },
       { id: 'settings',         label: 'Settings' },
       { id: 'administration',   label: 'Administration' },
       { id: '_header_wizards',  label: 'Wizards', type: 'header' },
@@ -173,6 +174,24 @@ new Vue({
     xrayNewClient: '',
     xrayError: '',
     xrayBusy: false,
+
+    // ── Server links over VLESS ───────────────────────────────────────────────
+    links: [],
+    linksStatus: null,
+    linksLogs: null,
+    linksError: '',
+    linksBusy: false,
+    linkSteps: [],
+    linkPaste: { name: '', text: '', allowed: '' },
+    linkForm: {
+      name: '', remoteId: '', dialer: 'local',
+      localSends: true, remoteSends: false,
+      localAddress: window.location.hostname, remoteAddress: '',
+      localPort: 9443, localName: window.location.hostname, localDest: '127.0.0.1:443',
+      remotePort: 9443, remoteName: 'www.microsoft.com', remoteDest: 'www.microsoft.com:443',
+      localOpen: '', remoteOpen: '',
+      createGateway: true,
+    },
 
         // ── Dashboard ──────────────────────────────────────────────────────────────
     dashWidgets: [],          // [{id, type, x, y, w, h}]
@@ -1284,6 +1303,7 @@ new Vue({
       if (pageId === 'settings') { this.loadSettings(); this.loadUsers(); this.loadApiTokens(); this.loadPreRestoreBackups(); }
       if (pageId === 'remotes') this.loadRemotes();
       if (pageId === 'xray') this.loadXray();
+      if (pageId === 'links') this.loadLinks();
       if (pageId === 'gateways') {
         this.loadGateways();
         this.loadGatewayGroups();
@@ -5201,6 +5221,230 @@ async loadXray() {
         // No clipboard access over plain HTTP.
         window.prompt('Copy the link:', link);
       }
+    },
+
+    async loadLinks() {
+      this.linksError = '';
+      try {
+        if (!this.remotes.length) await this.loadRemotes();
+        const res = await this.api.linksCall(null, 'get', '/xray/links');
+        this.links = res.links || [];
+        this.linksStatus = res.status;
+      } catch (err) {
+        this.linksError = err.message || 'Failed to load';
+      }
+    },
+
+    async loadLinkLogs() {
+      try {
+        this.linksLogs = (await this.api.linksCall(null, 'get', '/xray/links/logs')).lines || [];
+      } catch (err) {
+        this.showToast(err.message || 'Failed to load log', 'error');
+      }
+    },
+
+    linkRemoteChosen() {
+      const remote = this.remotes.find((r) => r.id === this.linkForm.remoteId);
+      if (!remote) return;
+      try {
+        this.linkForm.remoteAddress = new URL(remote.url).hostname;
+      } catch (e) {
+        this.linkForm.remoteAddress = '';
+      }
+      if (!this.linkForm.name) this.linkForm.name = remote.name;
+    },
+
+    linkNetworks(text) {
+      return text.split(/[\s,]+/).filter(Boolean);
+    },
+
+    async linkStep(label, action) {
+      const step = { label, state: '…' };
+      this.linkSteps.push(step);
+      try {
+        const result = await action();
+        step.state = 'ok';
+        return result;
+      } catch (err) {
+        step.state = err.message || 'failed';
+        throw err;
+      }
+    },
+
+    // Creates both halves of every connection, then the gateways on the
+    // servers that send. A failure removes the links made so far.
+    async pairLinks() {
+      const f = this.linkForm;
+      if (this.linksBusy) return;
+      if (!f.remoteId || !f.name.trim() || !f.remoteAddress || !f.localAddress) {
+        this.showToast('Choose a remote, a name and both addresses', 'error');
+        return;
+      }
+      if (!f.localSends && !f.remoteSends) {
+        this.showToast('Choose at least one traffic direction', 'error');
+        return;
+      }
+      this.linksBusy = true;
+      this.linkSteps = [];
+      const made = []; // {remoteId, link, order}
+      const sideName = (remoteId) => (remoteId ? 'remote server' : 'this server');
+      try {
+        const dialers = f.dialer === 'both' ? ['local', 'remote'] : [f.dialer];
+        for (let i = 0; i < dialers.length; i++) {
+          const listenerLocal = dialers[i] === 'remote';
+          const listenerId = listenerLocal ? null : f.remoteId;
+          const dialerId = listenerLocal ? f.remoteId : null;
+          const name = dialers.length > 1 ? `${f.name.trim()} ${i + 1}` : f.name.trim();
+          // Accepting means letting the other side's traffic out.
+          const localAccepts = f.remoteSends;
+          const remoteAccepts = f.localSends;
+          const listener = await this.linkStep(`Listening side on ${sideName(listenerId)}`, async () => {
+            const res = await this.api.linksCall(listenerId, 'post', '/xray/links', {
+              mode: 'listen',
+              name,
+              port: Number(listenerLocal ? f.localPort : f.remotePort),
+              serverName: (listenerLocal ? f.localName : f.remoteName).trim(),
+              dest: (listenerLocal ? f.localDest : f.remoteDest).trim(),
+              send: listenerLocal ? f.localSends : f.remoteSends,
+              accept: listenerLocal ? localAccepts : remoteAccepts,
+              allowedNetworks: this.linkNetworks(listenerLocal ? f.localOpen : f.remoteOpen),
+            });
+            return res.link;
+          });
+          made.push({ remoteId: listenerId, link: listener, order: i + 1 });
+          const dialer = await this.linkStep(`Connecting side on ${sideName(dialerId)}`, async () => {
+            const address = (listenerLocal ? f.localAddress : f.remoteAddress).trim();
+            const params = await this.api.linksCall(listenerId, 'get',
+              `/xray/links/${listener.id}/peer-params?address=${encodeURIComponent(address)}`);
+            const res = await this.api.linksCall(dialerId, 'post', '/xray/links', {
+              mode: 'dial',
+              name,
+              params: params.params,
+              allowedNetworks: this.linkNetworks(listenerLocal ? f.remoteOpen : f.localOpen),
+            });
+            return res.link;
+          });
+          made.push({ remoteId: dialerId, link: dialer, order: i + 1 });
+        }
+      } catch (err) {
+        for (const m of made.reverse()) {
+          await this.linkStep(`Removing the link from ${sideName(m.remoteId)}`,
+            () => this.api.linksCall(m.remoteId, 'delete', `/xray/links/${m.link.id}`)).catch(() => {});
+        }
+        this.showToast('Pairing failed, see the steps', 'error');
+        this.linksBusy = false;
+        await this.loadLinks();
+        return;
+      }
+      if (f.createGateway) await this.createLinkGateways(made);
+      this.linksBusy = false;
+      await this.loadLinks();
+    },
+
+    // Gateways are optional: a failure here leaves the links in place. A ping
+    // is always answered by the link interface itself, so only HTTP is checked.
+    async createLinkGateways(made) {
+      const sides = [...new Set(made.map((m) => m.remoteId))];
+      for (const remoteId of sides) {
+        const sending = made.filter((m) => m.remoteId === remoteId && m.link.interface);
+        if (!sending.length) continue;
+        const side = remoteId ? 'remote server' : 'this server';
+        const members = [];
+        try {
+          for (const m of sending) {
+            const res = await this.linkStep(`Gateway on ${m.link.interface} (${side})`,
+              () => this.api.linksCall(remoteId, 'post', '/gateways', {
+                name: `${m.link.name} (VLESS)`,
+                interface: m.link.interface,
+                gatewayIP: m.link.gatewayAddress,
+                monitorAddress: m.link.gatewayAddress,
+                monitor: true,
+                monitorInterval: 5,
+                latencyThreshold: 2000,
+                monitorRule: 'http_only',
+                monitorHttp: { enabled: true, url: 'https://www.gstatic.com/generate_204', expectedStatus: 204, interval: 5, timeout: 4 },
+              }));
+            members.push({ gatewayId: (res.gateway || res).id, tier: m.order });
+          }
+          if (members.length > 1) {
+            await this.linkStep(`Gateway group (${side})`,
+              () => this.api.linksCall(remoteId, 'post', '/gateway-groups', {
+                name: `${this.linkForm.name.trim()} (VLESS)`,
+                trigger: 'packetloss',
+                members,
+              }));
+          }
+        } catch (err) {
+          this.showToast(`Links are up, but a gateway was not created on the ${side}`, 'error', 10000);
+        }
+      }
+    },
+
+    // Manual pairing, when the other server is not in Remotes.
+    async connectFromParams() {
+      try {
+        await this.api.linksCall(null, 'post', '/xray/links', {
+          mode: 'dial',
+          name: this.linkPaste.name.trim(),
+          params: JSON.parse(this.linkPaste.text),
+          allowedNetworks: this.linkNetworks(this.linkPaste.allowed),
+        });
+        this.linkPaste = { name: '', text: '', allowed: '' };
+        this.showToast('Link created', 'success');
+      } catch (err) {
+        this.showToast(err.message || 'Failed', 'error');
+      }
+      await this.loadLinks();
+    },
+
+    async createManualListener() {
+      const f = this.linkForm;
+      try {
+        await this.api.linksCall(null, 'post', '/xray/links', {
+          mode: 'listen',
+          name: f.name.trim(),
+          port: Number(f.localPort),
+          serverName: f.localName.trim(),
+          dest: f.localDest.trim(),
+          send: f.localSends,
+          accept: f.remoteSends,
+          allowedNetworks: this.linkNetworks(f.localOpen),
+        });
+        this.showToast('Listening link created', 'success');
+      } catch (err) {
+        this.showToast(err.message || 'Failed', 'error');
+      }
+      await this.loadLinks();
+    },
+
+    async copyLinkParams(link) {
+      try {
+        const res = await this.api.linksCall(null, 'get',
+          `/xray/links/${link.id}/peer-params?address=${encodeURIComponent(this.linkForm.localAddress)}`);
+        await this.copyXrayLink(JSON.stringify(res.params));
+      } catch (err) {
+        this.showToast(err.message || 'Failed', 'error');
+      }
+    },
+
+    async toggleLink(link) {
+      try {
+        await this.api.linksCall(null, 'patch', `/xray/links/${link.id}`, { enabled: !link.enabled });
+      } catch (err) {
+        this.showToast(err.message || 'Failed', 'error');
+      }
+      await this.loadLinks();
+    },
+
+    async removeLink(link) {
+      if (!confirm(`Delete link "${link.name}" on this server? The other server keeps its half.`)) return;
+      try {
+        await this.api.linksCall(null, 'delete', `/xray/links/${link.id}`);
+        this.showToast('Link deleted', 'success');
+      } catch (err) {
+        this.showToast(err.message || 'Failed', 'error');
+      }
+      await this.loadLinks();
     },
 
         peerPublicIP(endpoint) {

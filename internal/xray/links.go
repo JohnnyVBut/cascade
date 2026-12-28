@@ -243,3 +243,29 @@ func DeleteLink(id string) error {
 	}
 	return nil
 }
+
+// SetLinkEnabled switches a link on or off. It reports an error if the id is unknown.
+func SetLinkEnabled(id string, enabled bool) error {
+	res, err := db.DB().Exec(`UPDATE xray_links SET enabled = ? WHERE id = ?`, enabled, id)
+	if err != nil {
+		return fmt.Errorf("xray.SetLinkEnabled: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("link not found")
+	}
+	return nil
+}
+
+// GetLink returns one link.
+func GetLink(id string) (Link, error) {
+	links, err := ListLinks()
+	if err != nil {
+		return Link{}, err
+	}
+	for _, l := range links {
+		if l.ID == id {
+			return l, nil
+		}
+	}
+	return Link{}, errors.New("link not found")
+}

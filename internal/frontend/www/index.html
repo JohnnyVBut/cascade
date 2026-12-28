@@ -5123,6 +5123,95 @@
           </template>
         </div><!-- /activePage === 'xray' -->
 
+        <!-- ── Server links over VLESS ──────────────────────────────── -->
+        <div v-if="activePage === 'links'" key="page-links" style="display:flex; flex-direction:column; gap:16px; padding-bottom:40px;">
+          <div>
+            <h2 class="text-xl font-semibold dark:text-neutral-200">Server Links (VLESS)</h2>
+            <p class="text-sm text-gray-500 dark:text-neutral-400">A connection to another Cascade that looks like HTTPS. A sending server gets an interface to use as a gateway.</p>
+          </div>
+          <div v-if="linksError" class="text-sm text-red-600">{{ linksError }}</div>
+
+          <div class="bg-white dark:bg-neutral-800 rounded-lg shadow-sm" style="padding:16px; display:flex; flex-direction:column; gap:12px;">
+            <strong class="text-sm dark:text-neutral-200">Links of this server</strong>
+            <div v-if="linksStatus && links.length" class="text-sm text-gray-500 dark:text-neutral-400">Link process: {{ linksStatus.running ? 'running' : 'stopped' }}
+              <span v-for="(open, port) in linksStatus.ports" :key="port"> · port {{ port }}: {{ open ? 'listening' : 'closed' }}</span></div>
+            <div v-if="linksStatus && linksStatus.lastError" class="text-sm text-red-600">{{ linksStatus.lastError }}</div>
+            <div v-if="!links.length" class="text-sm text-gray-500 dark:text-neutral-400">No links yet.</div>
+            <div v-for="link in links" :key="link.id" class="flex items-center justify-between gap-2" style="flex-wrap:wrap; border-top:1px solid #e5e7eb; padding-top:12px;">
+              <div class="text-sm dark:text-neutral-200">
+                <strong>{{ link.name }}</strong>
+                <div class="text-sm text-gray-500 dark:text-neutral-400">
+                  {{ link.mode === 'dial' ? 'connects to ' + link.address + ':' + link.port : 'listens on port ' + link.port }}
+                  · {{ link.send ? link.interface + (link.interfaceUp ? ' up' : ' down') : 'no interface' }}
+                  <span v-if="link.accept"> · lets the other side out<span v-if="link.allowedNetworks.length">, networks {{ link.allowedNetworks.join(', ') }}</span></span>
+                  <span v-if="!link.enabled"> · disabled</span>
+                </div>
+              </div>
+              <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+                <button v-if="link.mode === 'listen'" @click="copyLinkParams(link)" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Copy parameters</button>
+                <button @click="toggleLink(link)" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">{{ link.enabled ? 'Disable' : 'Enable' }}</button>
+                <button @click="removeLink(link)" class="px-4 py-2 rounded-lg text-sm text-red-600">Delete</button>
+              </div>
+            </div>
+            <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;"><button @click="loadLinks" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Refresh</button><button @click="loadLinkLogs" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Show log</button></div>
+            <pre v-if="linksLogs" class="text-xs dark:text-neutral-200" style="max-height:240px; overflow:auto; white-space:pre-wrap;">{{ linksLogs.join('\n') || 'Log is empty' }}</pre>
+          </div>
+
+          <div class="bg-white dark:bg-neutral-800 rounded-lg shadow-sm" style="padding:16px; display:flex; flex-direction:column; gap:12px;">
+            <strong class="text-sm dark:text-neutral-200">New link with a server from Remotes</strong>
+            <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+              <select v-model="linkForm.remoteId" @change="linkRemoteChosen" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+                <option value="">Choose a remote…</option>
+                <option v-for="r in remotes" :key="r.id" :value="r.id">{{ r.name }}</option>
+              </select>
+              <input v-model="linkForm.name" placeholder="Link name" maxlength="60" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+              <label class="text-sm text-gray-500 dark:text-neutral-400">Who connects
+                <select v-model="linkForm.dialer" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+                  <option value="local">this server</option>
+                  <option value="remote">the remote server</option>
+                  <option value="both">both (two links)</option>
+                </select>
+              </label>
+            </div>
+            <label class="text-sm dark:text-neutral-200"><input type="checkbox" v-model="linkForm.localSends" class="rounded"> Traffic from this server goes out through the remote</label>
+            <label class="text-sm dark:text-neutral-200"><input type="checkbox" v-model="linkForm.remoteSends" class="rounded"> Traffic from the remote goes out through this server</label>
+            <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+              <label class="text-sm text-gray-500 dark:text-neutral-400">Address of this server <input v-model="linkForm.localAddress" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+              <label class="text-sm text-gray-500 dark:text-neutral-400">Address of the remote <input v-model="linkForm.remoteAddress" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+            </div>
+            <div v-if="linkForm.dialer !== 'local'"><div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+                <strong class="text-sm dark:text-neutral-200" style="min-width:190px;">When this server listens</strong>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Port <input type="number" v-model="linkForm.localPort" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Domain (SNI) <input v-model="linkForm.localName" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Site shown to strangers <input v-model="linkForm.localDest" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+              </div></div>
+            <div v-if="linkForm.dialer !== 'remote'"><div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+                <strong class="text-sm dark:text-neutral-200" style="min-width:190px;">When the remote listens</strong>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Port <input type="number" v-model="linkForm.remotePort" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Domain (SNI) <input v-model="linkForm.remoteName" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Site shown to strangers <input v-model="linkForm.remoteDest" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+              </div></div>
+            <p class="text-sm text-gray-500 dark:text-neutral-400">The listening port must be open in that server's firewall. Use a port other than the web server's 443.</p>
+            <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+              <label v-if="linkForm.localSends" class="text-sm text-gray-500 dark:text-neutral-400">Private networks behind the remote to open <input v-model="linkForm.remoteOpen" placeholder="empty = internet only" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+              <label v-if="linkForm.remoteSends" class="text-sm text-gray-500 dark:text-neutral-400">Private networks here to open <input v-model="linkForm.localOpen" placeholder="empty = internet only" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></label>
+            </div>
+            <label class="text-sm dark:text-neutral-200"><input type="checkbox" v-model="linkForm.createGateway" class="rounded"> Create gateways (HTTP check; a group if there are two)</label>
+            <div><button @click="pairLinks" :disabled="linksBusy" class="px-4 py-2 bg-green-600 text-white rounded text-sm font-medium transition">Create link</button></div>
+            <div v-for="(step, i) in linkSteps" :key="i" class="text-sm text-gray-500 dark:text-neutral-400">{{ step.label }}: {{ step.state }}</div>
+          </div>
+
+          <div class="bg-white dark:bg-neutral-800 rounded-lg shadow-sm" style="padding:16px; display:flex; flex-direction:column; gap:12px;">
+            <strong class="text-sm dark:text-neutral-200">Without Remotes</strong>
+            <p class="text-sm text-gray-500 dark:text-neutral-400">On the listening server: create the listening half with the name, ports and directions set above, then “Copy parameters”. On the other server paste them here.</p>
+            <div><button @click="createManualListener" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Create listening half here</button></div>
+            <input v-model="linkPaste.name" placeholder="Link name" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+            <textarea v-model="linkPaste.text" rows="3" placeholder="Parameters from the listening server" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;"></textarea>
+            <input v-model="linkPaste.allowed" placeholder="Private networks to open (empty = internet only)" class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+            <div><button @click="connectFromParams" class="px-4 py-2 bg-green-600 text-white rounded text-sm font-medium transition">Connect</button></div>
+          </div>
+        </div><!-- /activePage === 'links' -->
+
         <div v-if="activePage === 'remotes'" key="page-remotes" style="display:flex; flex-direction:column; gap:24px; padding-bottom:32px;">
 
           <div class="flex items-center justify-between">

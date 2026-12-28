@@ -676,6 +676,22 @@ the previous settings are restored and the response is `400` with Xray's message
 which drops active connections. `links` (`reality`, `xhttp`) are empty while the entry
 is disabled.
 
+### Server links (VLESS between two Cascades)
+
+| Method | Path | Body | Returns |
+|--------|------|------|---------|
+| `GET` | `/api/xray/links` | | `{ links, status }` |
+| `POST` | `/api/xray/links` | `{ mode: "listen", name, port, serverName, dest, send, accept, allowedNetworks }` or `{ mode: "dial", name, params, allowedNetworks }` | `201 { link }` |
+| `PATCH` | `/api/xray/links/:id` | `{ enabled }` | `{ links, status }` |
+| `DELETE` | `/api/xray/links/:id` | | `204` |
+| `GET` | `/api/xray/links/:id/peer-params?address=` | | `{ params }` — credentials for the dialing server |
+| `GET` | `/api/xray/links/logs` | | `{ lines }` |
+
+Each server stores its own half. `mode` says who connects; `send` routes traffic of this
+server into the link (interface `vless<N>`), `accept` lets the other server out through
+this one; `allowedNetworks` are private IPv4 CIDRs it may reach (loopback and link-local
+are refused). Directions of a dialing half come from `params`.
+
 ---
 
 ## Compatibility Stubs

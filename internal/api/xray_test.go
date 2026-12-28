@@ -41,7 +41,7 @@ func newXrayApp(t *testing.T) *testApp {
 	}
 	t.Setenv("XRAY_BIN", bin)
 	xray.Init(t.TempDir())
-	t.Cleanup(xray.Get().Stop)
+	t.Cleanup(xray.Shutdown)
 	return ta
 }
 
@@ -144,4 +144,48 @@ func TestXrayAPI_EnableCreateClientAndRejectBadSettings(t *testing.T) {
 
 	call(t, ta, http.MethodDelete, "/api/xray/clients/"+id, token, nil, http.StatusNoContent)
 	call(t, ta, http.MethodDelete, "/api/xray/clients/"+id, token, nil, http.StatusNotFound)
+}
+
+func TestXrayLinksAPI_PairTwoHalves(t *testing.T) {
+	ta := newXrayApp(t)
+	token := ta.adminToken
+	call(t, ta, http.MethodGet, "/api/xray/links", ta.aliceToken, nil, http.StatusForbidden)
+
+	created := call(t, ta, http.MethodPost, "/api/xray/links", token, map[string]any{
+		"mode": "listen", "name": "from-ru", "port": 19443, "serverName": "example.com",
+		"dest": "example.com:443", "accept": true,
+	}, http.StatusCreated)
+	link := created["link"].(map[string]any)
+	id := link["id"].(string)
+	for _, secret := range []string{"privateKey", "uuidForward", "uuidReverse"} {
+		if _, leaked := link[secret]; leaked {
+			t.Errorf("%s in response", secret)
+		}
+	}
+
+	call(t, ta, http.MethodGet, "/api/xray/links/"+id+"/peer-params", token, nil, http.StatusBadRequest)
+	params := call(t, ta, http.MethodGet, "/api/xray/links/"+id+"/peer-params?address=192.0.2.1", token, nil, http.StatusOK)["params"].(map[string]any)
+	if params["send"] != true || params["accept"] != false {
+		t.Errorf("the dialer must mirror the listener: %v", params)
+	}
+
+	// The dialing half, here on the same server for the sake of the test.
+	dial := call(t, ta, http.MethodPost, "/api/xray/links", token,
+		map[string]any{"mode": "dial", "name": "to-nl", "params": params}, http.StatusCreated)["link"].(map[string]any)
+	if dial["interface"] != "vless2" || dial["gatewayAddress"] != "10.255.200.6" {
+		t.Errorf("dialer = %v", dial)
+	}
+	call(t, ta, http.MethodGet, "/api/xray/links/"+dial["id"].(string)+"/peer-params?address=x", token, nil, http.StatusBadRequest)
+
+	call(t, ta, http.MethodPost, "/api/xray/links", token, map[string]any{
+		"mode": "listen", "name": "bad", "port": 19444, "serverName": "example.com",
+		"dest": "example.com:443", "accept": true, "allowedNetworks": []string{"127.0.0.0/8"},
+	}, http.StatusBadRequest)
+
+	list := call(t, ta, http.MethodPatch, "/api/xray/links/"+id, token, map[string]any{"enabled": false}, http.StatusOK)
+	if n := len(list["links"].([]any)); n != 2 {
+		t.Errorf("links = %d", n)
+	}
+	call(t, ta, http.MethodDelete, "/api/xray/links/"+id, token, nil, http.StatusNoContent)
+	call(t, ta, http.MethodDelete, "/api/xray/links/"+id, token, nil, http.StatusNotFound)
 }
