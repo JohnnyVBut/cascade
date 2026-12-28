@@ -65,8 +65,12 @@ RUN set -eu; \
 # ============================================================
 FROM amneziavpn/amneziawg-go:latest
 
+# Healthy means the panel answers. A server may have no WireGuard interface at
+# all (for example one that only serves VLESS links), so those are not checked.
+# The address follows BIND_ADDR / PORT; a wildcard bind is reached via loopback.
 HEALTHCHECK --interval=1m --timeout=5s --retries=3 \
-    CMD /usr/bin/timeout 5s /bin/sh -c "/usr/bin/wg show | /bin/grep -q interface || exit 1"
+    CMD h="${BIND_ADDR:-127.0.0.1}"; case "$h" in 0.0.0.0|::) h=127.0.0.1;; esac; \
+        wget -q -Y off -T 4 -O /dev/null "http://$h:${PORT:-8888}/api/health" || exit 1
 
 # Runtime dependencies:
 # - dumb-init: proper PID 1 signal handling
