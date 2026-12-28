@@ -56,8 +56,6 @@ func isPBRRule(r *Rule) bool {
 	return strings.EqualFold(r.Action, "accept") && (r.GatewayID != "" || r.GatewayGroupID != "")
 }
 
-func isClientExit(r *Rule) bool { return strings.HasPrefix(r.ID, clientExitID) }
-
 func (m *Manager) clients() []XrayClient {
 	if m.xrayClients == nil {
 		return nil

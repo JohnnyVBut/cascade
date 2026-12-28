@@ -83,7 +83,7 @@ func TestClientExitRules(t *testing.T) {
 	if len(rules) != 2 || rules[0].GatewayID != "g1" || *rules[0].Fwmark != 0x20003 || rules[1].GatewayGroupID != "p1" {
 		t.Fatalf("rules = %+v", rules)
 	}
-	if !isClientExit(&rules[0]) || rules[0].FallbackToDefault {
+	if rules[0].FallbackToDefault {
 		t.Error("client exits never fall back to the default route")
 	}
 }
