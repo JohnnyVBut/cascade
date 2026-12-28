@@ -5111,6 +5111,16 @@
               <div v-if="xrayClients.length === 0" class="text-sm text-gray-500 dark:text-neutral-400">No clients yet.</div>
               <div v-for="client in xrayClients" :key="client.id" class="flex items-center justify-between gap-2" style="flex-wrap:wrap; border-top:1px solid #e5e7eb; padding-top:12px;">
                 <strong class="text-sm dark:text-neutral-200">{{ client.name }}</strong>
+                <label class="text-sm text-gray-500 dark:text-neutral-400">Exit
+                  <select :value="client.exitId ? client.exit + ':' + client.exitId : client.exit" :disabled="xrayBusy"
+                    @change="setXrayExit(client, $event.target.value)"
+                    class="rounded border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-700 dark:text-neutral-200 text-sm" style="padding:6px 10px;">
+                    <option value="direct">Direct</option>
+                    <option value="rules">By PBR rules</option>
+                    <option v-for="g in gateways" :key="g.id" :value="'gateway:' + g.id">Gateway: {{ g.name }}</option>
+                    <option v-for="g in gatewayGroups" :key="g.id" :value="'group:' + g.id">Group: {{ g.name }}</option>
+                  </select>
+                </label>
                 <div class="flex gap-2" style="flex-wrap:wrap;">
                   <button v-if="client.links.reality" @click="qrcode = xrayQrUrl(client.id, 'reality')" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Reality QR</button>
                   <button v-if="client.links.reality" @click="copyXrayLink(client.links.reality)" class="px-4 py-2 rounded-lg font-medium transition text-sm bg-gray-200 dark:bg-neutral-600 text-gray-700 dark:text-neutral-200">Copy Reality link</button>

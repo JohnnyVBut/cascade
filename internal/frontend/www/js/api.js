@@ -1286,6 +1286,8 @@ class API {
 
   async createXrayClient(name) { return this.call({ method: 'post', path: '/xray/clients', body: { name } }); }
 
+  async setXrayClientExit(id, exit, exitId) { return this.call({ method: 'patch', path: `/xray/clients/${id}`, body: { exit, exitId } }); }
+
   async deleteXrayClient(id) { return this.call({ method: 'delete', path: `/xray/clients/${id}` }); }
 
   // ── Server links over VLESS ────────────────────────────────────────────────

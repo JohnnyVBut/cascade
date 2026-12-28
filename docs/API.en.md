@@ -660,6 +660,7 @@ All routes require the admin role (`403` otherwise).
 | `GET` | `/api/xray/logs` | | `{ lines: [...] }` |
 | `GET` | `/api/xray/clients` | | `{ clients: [{ id, name, uuid, enabled, links }] }` |
 | `POST` | `/api/xray/clients` | `{ "name": "phone" }` | `201 { client }` |
+| `PATCH` | `/api/xray/clients/:id` | `{ "exit": "direct"\|"rules"\|"gateway"\|"group", "exitId" }` | `204` |
 | `DELETE` | `/api/xray/clients/:id` | | `204` |
 | `GET` | `/api/xray/clients/:id/qrcode.svg?transport=reality\|xhttp` | | SVG image |
 

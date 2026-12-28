@@ -139,6 +139,9 @@ type HostInterface struct {
 
 // Manager manages Firewall Rules and PBR routing tables.
 type Manager struct {
+	// xrayClients lists the VLESS clients whose traffic is routed by mark.
+	xrayClients func() []XrayClient
+
 	am *aliases.Manager
 	gm *gateway.Manager
 
@@ -990,6 +993,12 @@ func (m *Manager) FlushAll() {
 		"iptables-nft -t mangle -F FIREWALL_MANGLE 2>/dev/null || true",
 		"iptables-nft -t mangle -D PREROUTING -j FIREWALL_MANGLE 2>/dev/null || true",
 		"iptables-nft -t mangle -X FIREWALL_MANGLE 2>/dev/null || true",
+		"iptables-nft -t mangle -D OUTPUT " + xrayOutputMatch + " 2>/dev/null || true",
+		"iptables-nft -t mangle -F FIREWALL_XRAY 2>/dev/null || true",
+		"iptables-nft -t mangle -X FIREWALL_XRAY 2>/dev/null || true",
+		"iptables-nft -t nat -D POSTROUTING -j FIREWALL_XRAY_NAT 2>/dev/null || true",
+		"iptables-nft -t nat -F FIREWALL_XRAY_NAT 2>/dev/null || true",
+		"iptables-nft -t nat -X FIREWALL_XRAY_NAT 2>/dev/null || true",
 	}
 	for _, cmd := range cmds {
 		util.Exec(cmd, 5*time.Second, true) //nolint:errcheck
@@ -1050,6 +1059,8 @@ func (m *Manager) rebuildChains() error {
 		count++
 	}
 
+	m.applyXray(rules)
+
 	// Terminal default policy for FIREWALL_FORWARD.
 	// Added AFTER all per-rule ACCEPT/DROP/REJECT commands so it is always last.
 	gs, err := settings.GetSettings()
@@ -1073,7 +1084,8 @@ func (m *Manager) rebuildChains() error {
 
 // cleanupRoutingRules removes all ip rule + ip route table entries for PBR rules.
 func (m *Manager) cleanupRoutingRules() error {
-	rules, err := m.GetRules()
+	m.cleanupClientExitRules()
+	rules, err := m.routedRules()
 	if err != nil {
 		return err
 	}
@@ -1100,6 +1112,16 @@ func (m *Manager) cleanupRoutingRules() error {
 // matching stays in FIREWALL_FORWARD (xt_compat only), port matching moves to a
 // per-rule subchain (native nft only).
 func (m *Manager) applyRuleKernel(rule *Rule) error {
+	// Rules for VLESS clients only: their traffic is matched in OUTPUT (see
+	// xray.go), but the route of the rule is set up here like any other.
+	if isXrayInterface(rule.Interface) {
+		if isPBRRule(rule) {
+			if err := m.applyRoutingForRule(rule); err != nil {
+				log.Printf("firewall: applyRoutingForRule %q: %v", rule.Name, err)
+			}
+		}
+		return nil
+	}
 	srcParts, err := m.buildMatchParts("src", &rule.Source)
 	if err != nil {
 		return err
@@ -1241,7 +1263,7 @@ func (m *Manager) applyRuleKernelSubchain(rule *Rule, combos []portCombo, srcPar
 // cleanupSubchains removes all FW*/FM* per-rule subchains left from a previous run.
 // Called at the start of rebuildChains before re-applying rules.
 func (m *Manager) cleanupSubchains() {
-	for _, tc := range []struct{ table, prefix string }{{"filter", "FW"}, {"mangle", "FM"}} {
+	for _, tc := range []struct{ table, prefix string }{{"filter", "FW"}, {"mangle", "FM"}, {"mangle", "XR"}} {
 		out, err := util.Exec(fmt.Sprintf("iptables-nft -t %s -S", tc.table), 5*time.Second, false)
 		if err != nil {
 			continue
@@ -1273,7 +1295,7 @@ func (m *Manager) applyRoutingForRule(rule *Rule) error {
 	// routes with it. Without a fallback the traffic would leave by the
 	// server's own default route, so drop it instead. The rule must be in
 	// place even if the interface is not there yet.
-	if cmd := linkFallbackCmd(gw.iface, fwmark, rule.FallbackToDefault); cmd != "" {
+	if cmd := linkFallbackCmd(gw.iface, fwmark, rule.FallbackToDefault, isClientExit(rule)); cmd != "" {
 		if _, err := util.Exec(cmd, 10*time.Second, true); err != nil {
 			return fmt.Errorf("ip route blackhole: %w", err)
 		}
@@ -1585,8 +1607,10 @@ func pbrDefaultRouteCmd(gw resolvedGW, fwmark int) string {
 // linkFallbackCmd returns the command that keeps traffic of a rule routed over a
 // VLESS link from leaking while the link interface is missing. Rules that allow
 // falling back to the default route keep that behaviour.
-func linkFallbackCmd(iface string, table int, fallbackToDefault bool) string {
-	if fallbackToDefault || !strings.HasPrefix(iface, "vless") {
+// A VLESS client's exit always gets the fallback: whatever its gateway is, its
+// traffic must not leave directly when the route disappears.
+func linkFallbackCmd(iface string, table int, fallbackToDefault, clientExit bool) string {
+	if fallbackToDefault || (!clientExit && !strings.HasPrefix(iface, "vless")) {
 		return ""
 	}
 	return fmt.Sprintf("ip route replace blackhole default metric 1000 table %d", table)
@@ -1650,7 +1674,7 @@ func (m *Manager) handleGatewayStatusChange(gatewayID, newStatus, oldStatus stri
 // at a dead next-hop and traffic silently falls through to the main routing
 // table instead of failing over to the next tier (GitHub issue #97).
 func (m *Manager) onGatewayDown(gatewayID string) error {
-	rules, err := m.GetRules()
+	rules, err := m.routedRules()
 	if err != nil {
 		return err
 	}
@@ -1726,7 +1750,7 @@ func (m *Manager) failoverToNextTier(rule *Rule, downedGatewayID string) error {
 //     re-resolve so a recovered higher tier reclaims priority instead of the
 //     route staying pinned to the lower tier forever (GitHub issue #97).
 func (m *Manager) onGatewayUp(gatewayID string) error {
-	rules, err := m.GetRules()
+	rules, err := m.routedRules()
 	if err != nil {
 		return err
 	}
@@ -2095,7 +2119,7 @@ func validateInput(inp RuleInput) error {
 			return fmt.Errorf("action must be accept, drop, or reject")
 		}
 	}
-	if inp.Interface != "" && inp.Interface != "any" {
+	if inp.Interface != "" && inp.Interface != "any" && !isXrayInterface(inp.Interface) {
 		for _, c := range inp.Interface {
 			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
 				c == '.' || c == '-' || c == '_') {

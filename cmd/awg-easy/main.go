@@ -264,6 +264,28 @@ func main() {
 
 	// 4. FirewallManager — depends on AliasManager + GatewayManager.
 	fwMgr := firewall.New(aliasMgr, gwMgr)
+	// VLESS clients are routed by the mark Xray puts on their traffic.
+	fwMgr.SetXrayClients(func() []firewall.XrayClient {
+		clients, err := xray.ListClients()
+		if err != nil {
+			log.Printf("firewall: xray clients: %v", err)
+			return nil
+		}
+		out := []firewall.XrayClient{}
+		for _, c := range clients {
+			fc := firewall.XrayClient{ID: c.ID, Name: c.Name, Mark: c.Mark, Rules: c.Exit == xray.ExitRules}
+			switch c.Exit {
+			case xray.ExitGateway:
+				fc.Gateway = c.ExitID
+			case xray.ExitGroup:
+				fc.Group = c.ExitID
+			}
+			if c.Enabled {
+				out = append(out, fc)
+			}
+		}
+		return out
+	})
 	if err := fwMgr.Init(); err != nil {
 		log.Printf("firewall init warning: %v", err)
 	}

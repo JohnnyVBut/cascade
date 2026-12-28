@@ -18,13 +18,23 @@ func BuildConfig(s Settings, clients []Client) ([]byte, error) {
 		return nil, err
 	}
 
-	users := []string{}
+	users := []string{} // clients leaving directly
+	marked, markedRules := []obj{}, []obj{}
 	reality, xhttp := []obj{}, []obj{}
 	for _, c := range clients {
 		if !c.Enabled {
 			continue
 		}
-		users = append(users, c.ID)
+		if c.Mark == 0 {
+			users = append(users, c.ID)
+		} else {
+			// The kernel routes by the mark. IPv4 only: policy routes are IPv4.
+			tag := "exit-" + c.ID
+			marked = append(marked, obj{"tag": tag, "protocol": "freedom",
+				"settings":       obj{"domainStrategy": "UseIPv4"},
+				"streamSettings": obj{"sockopt": obj{"mark": c.Mark}}})
+			markedRules = append(markedRules, obj{"type": "field", "user": []string{c.ID}, "outboundTag": tag})
+		}
 		reality = append(reality, obj{"id": c.UUID, "email": c.ID, "flow": "xtls-rprx-vision"})
 		xhttp = append(xhttp, obj{"id": c.UUID, "email": c.ID})
 	}
@@ -58,15 +68,16 @@ func BuildConfig(s Settings, clients []Client) ([]byte, error) {
 	if len(users) > 0 {
 		rules = append(rules, obj{"type": "field", "user": users, "outboundTag": "direct"})
 	}
+	rules = append(rules, markedRules...)
 
 	return json.MarshalIndent(obj{
 		"log":      obj{"loglevel": "warning"},
 		"inbounds": inbounds,
 		// The first outbound is Xray's default: anything no rule claims is dropped.
-		"outbounds": []obj{
+		"outbounds": append([]obj{
 			{"tag": "block", "protocol": "blackhole"},
 			{"tag": "direct", "protocol": "freedom"},
-		},
+		}, marked...),
 		// IPOnDemand resolves domain names so that they cannot bypass the ip rule.
 		"routing": obj{"domainStrategy": "IPOnDemand", "rules": rules},
 	}, "", "  ")

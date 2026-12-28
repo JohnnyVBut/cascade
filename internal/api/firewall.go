@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/JohnnyVBut/cascade/internal/firewall"
+	"github.com/JohnnyVBut/cascade/internal/xray"
 )
 
 // RegisterFirewall registers all /api/firewall/* routes.
@@ -44,7 +45,15 @@ func getFirewallInterfaces(c *fiber.Ctx) error {
 	for i, iface := range ifaces {
 		names[i] = iface.Name
 	}
-	return c.JSON(enrichIfaceLabels(names, nil))
+	out := enrichIfaceLabels(names, nil)
+	// VLESS clients have no interface; rules can still be written for them.
+	if clients, err := xray.ListClients(); err == nil && len(clients) > 0 {
+		out = append(out, ifaceWithLabel{Name: "xray", Label: "VLESS: all clients"})
+		for _, cl := range clients {
+			out = append(out, ifaceWithLabel{Name: "xray:" + cl.ID, Label: "VLESS: " + cl.Name})
+		}
+	}
+	return c.JSON(out)
 }
 
 // GET /api/firewall/rules

@@ -933,6 +933,15 @@ CREATE TABLE xray_links (
 );
 `,
 	},
+	{
+		version: 47,
+		sql: `
+-- Where a VLESS client's traffic leaves: 'direct', 'rules' (the PBR rules),
+-- 'gateway' or 'group' (exit_id names it).
+ALTER TABLE xray_clients ADD COLUMN exit    TEXT NOT NULL DEFAULT 'direct';
+ALTER TABLE xray_clients ADD COLUMN exit_id TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func runMigrations(db *sql.DB) error {

@@ -9,16 +9,19 @@
 //	GET    /api/xray/logs
 //	GET    /api/xray/clients      ← with share links
 //	POST   /api/xray/clients
+//	PATCH  /api/xray/clients/:id   ← where its traffic leaves
 //	DELETE /api/xray/clients/:id
 //	GET    /api/xray/clients/:id/qrcode.svg?transport=reality|xhttp
 package api
 
 import (
+	"log"
 	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/JohnnyVBut/cascade/internal/firewall"
 	"github.com/JohnnyVBut/cascade/internal/peer"
 	"github.com/JohnnyVBut/cascade/internal/xray"
 )
@@ -48,6 +51,7 @@ func RegisterXray(api fiber.Router) {
 	g.Get("/logs", getXrayLogs)
 	g.Get("/clients", listXrayClients)
 	g.Post("/clients", createXrayClient)
+	g.Patch("/clients/:id", updateXrayClient)
 	g.Delete("/clients/:id", deleteXrayClient)
 	registerXrayLinks(g)
 	g.Get("/clients/:id/qrcode.svg", getXrayClientQR)
@@ -211,12 +215,48 @@ func createXrayClient(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"client": cl})
 }
 
+// rebuildClientRoutes makes the kernel match the clients' exits. It runs before
+// Xray is reloaded, so that marked traffic already has its route.
+func rebuildClientRoutes() error {
+	if fw := firewall.TryGet(); fw != nil {
+		return fw.RebuildChains()
+	}
+	return nil
+}
+
+func updateXrayClient(c *fiber.Ctx) error {
+	var body struct {
+		Exit   string `json:"exit"`
+		ExitID string `json:"exitId"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid request body")
+	}
+
+	xrayMu.Lock()
+	defer xrayMu.Unlock()
+
+	if err := xray.SetClientExit(c.Params("id"), body.Exit, body.ExitID); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+	}
+	if err := rebuildClientRoutes(); err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "routes: "+err.Error())
+	}
+	if err := reloadXray(); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 func deleteXrayClient(c *fiber.Ctx) error {
 	xrayMu.Lock()
 	defer xrayMu.Unlock()
 
 	if err := xray.DeleteClient(c.Params("id")); err != nil {
 		return fiber.NewError(fiber.StatusNotFound, err.Error())
+	}
+	if err := rebuildClientRoutes(); err != nil {
+		log.Printf("xray: routes after deleting a client: %v", err)
 	}
 	// The client is gone from the database even if Xray could not be reloaded.
 	if err := reloadXray(); err != nil {

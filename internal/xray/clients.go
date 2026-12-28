@@ -20,6 +20,34 @@ type Client struct {
 	Name    string `json:"name"`
 	UUID    string `json:"uuid"`
 	Enabled bool   `json:"enabled"`
+	Exit    string `json:"exit"`   // ExitDirect, ExitRules, ExitGateway or ExitGroup
+	ExitID  string `json:"exitId"` // the gateway or group
+	Mark    int    `json:"-"`      // firewall mark of its traffic; 0 for direct
+}
+
+// Where the traffic of a client leaves.
+const (
+	ExitDirect  = "direct"
+	ExitRules   = "rules" // decided by the firewall PBR rules
+	ExitGateway = "gateway"
+	ExitGroup   = "group"
+)
+
+// Marks are per client. The high half tells the two marked kinds apart, so one
+// match covers every "rules" client. PBR marks start at 1000, probes at 20000.
+const (
+	rulesMarkBase = 0x10000
+	exitMarkBase  = 0x20000
+)
+
+func clientMark(exit string, row int) int {
+	switch exit {
+	case ExitRules:
+		return rulesMarkBase + row
+	case ExitGateway, ExitGroup:
+		return exitMarkBase + row
+	}
+	return 0
 }
 
 // CreateClient adds an enabled client with a new UUID.
@@ -28,7 +56,7 @@ func CreateClient(name string) (*Client, error) {
 	if name == "" || len(name) > 64 {
 		return nil, errors.New("name must be 1-64 characters")
 	}
-	c := &Client{ID: uuid.NewString(), Name: name, UUID: uuid.NewString(), Enabled: true}
+	c := &Client{ID: uuid.NewString(), Name: name, UUID: uuid.NewString(), Enabled: true, Exit: ExitDirect}
 	if _, err := db.DB().Exec(
 		`INSERT INTO xray_clients (id, name, uuid, enabled) VALUES (?, ?, ?, 1)`,
 		c.ID, c.Name, c.UUID,
@@ -41,7 +69,8 @@ func CreateClient(name string) (*Client, error) {
 // ListClients returns all clients, oldest first.
 func ListClients() ([]Client, error) {
 	rows, err := db.DB().Query(
-		`SELECT id, name, uuid, enabled FROM xray_clients ORDER BY created_at, rowid`)
+		`SELECT id, name, uuid, enabled, exit, exit_id, rowid
+		   FROM xray_clients ORDER BY created_at, rowid`)
 	if err != nil {
 		return nil, fmt.Errorf("xray.ListClients: %w", err)
 	}
@@ -50,9 +79,11 @@ func ListClients() ([]Client, error) {
 	out := []Client{}
 	for rows.Next() {
 		var c Client
-		if err := rows.Scan(&c.ID, &c.Name, &c.UUID, &c.Enabled); err != nil {
+		var row int
+		if err := rows.Scan(&c.ID, &c.Name, &c.UUID, &c.Enabled, &c.Exit, &c.ExitID, &row); err != nil {
 			return nil, fmt.Errorf("xray.ListClients: %w", err)
 		}
+		c.Mark = clientMark(c.Exit, row)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -63,6 +94,38 @@ func DeleteClient(id string) error {
 	res, err := db.DB().Exec(`DELETE FROM xray_clients WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("xray.DeleteClient: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("client not found")
+	}
+	return nil
+}
+
+// SetClientExit changes where a client's traffic leaves.
+func SetClientExit(id, exit, exitID string) error {
+	table := ""
+	switch exit {
+	case ExitDirect, ExitRules:
+		exitID = ""
+	case ExitGateway:
+		table = "gateways"
+	case ExitGroup:
+		table = "gateway_groups"
+	default:
+		return errors.New(`exit must be "direct", "rules", "gateway" or "group"`)
+	}
+	if table != "" {
+		var n int
+		if err := db.DB().QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE id = ?`, exitID).Scan(&n); err != nil {
+			return fmt.Errorf("xray.SetClientExit: %w", err)
+		}
+		if n == 0 {
+			return fmt.Errorf("the chosen %s does not exist", exit)
+		}
+	}
+	res, err := db.DB().Exec(`UPDATE xray_clients SET exit = ?, exit_id = ? WHERE id = ?`, exit, exitID, id)
+	if err != nil {
+		return fmt.Errorf("xray.SetClientExit: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errors.New("client not found")

@@ -5142,6 +5142,8 @@ async loadXray() {
         this.xraySettings = state.settings;
         this.xrayStatus = state.status;
         this.xrayClients = (await this.api.getXrayClients()).clients || [];
+        await this.loadGateways();
+        await this.loadGatewayGroups();
       } catch (err) {
         this.xraySettings = null;
         this.xrayError = err.message || 'Failed to load';
@@ -5201,6 +5203,11 @@ async loadXray() {
         await this.api.createXrayClient(name);
         this.xrayNewClient = '';
       }, 'Client created');
+    },
+
+setXrayExit(client, value) {
+      const [exit, exitId = ''] = value.split(':');
+      return this.xrayAction(() => this.api.setXrayClientExit(client.id, exit, exitId), 'Exit changed');
     },
 
     removeXrayClient(client) {

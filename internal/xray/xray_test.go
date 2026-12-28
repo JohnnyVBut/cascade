@@ -229,3 +229,64 @@ func TestShareLinks(t *testing.T) {
 		t.Errorf("link for a disabled transport")
 	}
 }
+
+func TestBuildConfig_ClientExits(t *testing.T) {
+	s := enabled()
+	if err := s.fillSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := BuildConfig(s, []Client{
+		{ID: "plain", UUID: "u1", Enabled: true},
+		{ID: "routed", UUID: "u2", Enabled: true, Exit: ExitRules, Mark: 0x10002},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Outbounds []struct {
+			Tag            string
+			StreamSettings struct{ Sockopt struct{ Mark int } }
+		}
+		Routing struct {
+			Rules []struct {
+				User        []string
+				OutboundTag string
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Outbounds) != 3 || p.Outbounds[2].Tag != "exit-routed" || p.Outbounds[2].StreamSettings.Sockopt.Mark != 0x10002 {
+		t.Errorf("outbounds = %+v", p.Outbounds)
+	}
+	for _, r := range p.Routing.Rules {
+		if r.OutboundTag == "direct" && (len(r.User) != 1 || r.User[0] != "plain") {
+			t.Errorf("a routed client must not leave directly: %v", r.User)
+		}
+	}
+}
+
+func TestSetClientExit(t *testing.T) {
+	initDB(t)
+	c, err := CreateClient("phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Exit != ExitDirect || c.Mark != 0 {
+		t.Errorf("new client = %+v", c)
+	}
+	if err := SetClientExit(c.ID, ExitGateway, "nope"); err == nil {
+		t.Error("unknown gateway accepted")
+	}
+	if err := SetClientExit(c.ID, "elsewhere", ""); err == nil {
+		t.Error("unknown exit accepted")
+	}
+	if err := SetClientExit(c.ID, ExitRules, "ignored"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := ListClients()
+	if err != nil || list[0].Exit != ExitRules || list[0].ExitID != "" || list[0].Mark <= 0x10000 || list[0].Mark >= 0x20000 {
+		t.Errorf("list = %+v, %v", list, err)
+	}
+}
