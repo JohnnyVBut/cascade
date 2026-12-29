@@ -15,7 +15,7 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/JohnnyVBut/cascade" alt="License" />
   </a>
-  <img src="https://img.shields.io/badge/Go-1.23-blue" alt="Go 1.23" />
+  <img src="https://img.shields.io/badge/Go-1.27-blue" alt="Go 1.27" />
   <img src="https://img.shields.io/badge/AmneziaWG-3.0-purple" alt="AmneziaWG 3.0" />
 </p>
 
@@ -69,6 +69,7 @@
 
 - Закрыты возможности выполнить команды на сервере через поля панели.
 - Закрыт обход двухфакторной аутентификации; подбор кода TOTP ограничен.
+- Обновлены Go (1.27) и зависимости: закрыты известные уязвимости.
 - Cookie сессии получает флаг `Secure` при работе по HTTPS.
 
 ### Исправлено
@@ -502,7 +503,7 @@ curl -b cookies.txt -X POST http://127.0.0.1:8888/api/tunnel-interfaces/wg10/pee
 
 | Слой | Технология |
 |------|-----------|
-| Backend | Go 1.23, Fiber v2 |
+| Backend | Go 1.27, Fiber v2 |
 | Frontend | Vue 2, Tailwind CSS (встроен в бинарник) |
 | База данных | SQLite (`modernc.org/sqlite`, без CGO) |
 | Reverse proxy | Caddy 2 (HTTP/3 + QUIC) |

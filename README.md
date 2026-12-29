@@ -15,7 +15,7 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/JohnnyVBut/cascade" alt="License" />
   </a>
-  <img src="https://img.shields.io/badge/Go-1.23-blue" alt="Go 1.23" />
+  <img src="https://img.shields.io/badge/Go-1.27-blue" alt="Go 1.27" />
   <img src="https://img.shields.io/badge/AmneziaWG-3.0-purple" alt="AmneziaWG 3.0" />
 </p>
 
@@ -69,6 +69,7 @@ Version 0.9.9, changes since 0.9.8.
 
 - Closed ways to run commands on the server through panel fields.
 - Closed a two-factor authentication bypass; TOTP code guessing is limited.
+- Go (1.27) and dependencies updated, closing known vulnerabilities.
 - The session cookie is marked `Secure` over HTTPS.
 
 ### Fixed
@@ -501,7 +502,7 @@ Full reference: [docs/API.en.md](docs/API.en.md) · [docs/API.md (RU)](docs/API.
 
 | Layer | Technology |
 |-------|------------|
-| Backend | Go 1.23, Fiber v2 |
+| Backend | Go 1.27, Fiber v2 |
 | Frontend | Vue 2, Tailwind CSS (embedded in binary) |
 | Database | SQLite (`modernc.org/sqlite`, CGO-free) |
 | Reverse proxy | Caddy 2 (HTTP/3 + QUIC) |

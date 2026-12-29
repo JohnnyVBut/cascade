@@ -27,7 +27,7 @@
 
 | Слой | Технология |
 |------|-----------|
-| Backend | Go 1.23, Fiber v2 (HTTP framework) |
+| Backend | Go 1.27, Fiber v2 (HTTP framework) |
 | База данных | SQLite via `modernc.org/sqlite` (CGO-free, чисто Go) |
 | Frontend | Vue 2 (CDN, без сборки), Tailwind CSS (CDN), VueI18n, ApexCharts |
 | WireGuard | `awg-quick` / `awg` (AmneziaWG 2.0 и 3.0 — Transport Protection/Header Protection), `wg-quick` / `wg` (WireGuard 1.0) |
@@ -154,9 +154,9 @@ cascade/
 │   └── quickstart-userspace.sh  ← одна команда: клон + setup.sh --yes в userspace-режиме
 ├── cmd/
 │   └── awg-easy/main.go
-├── Dockerfile                ← multi-stage: builder (Go 1.23) + runtime (amneziawg-go)
+├── Dockerfile                ← multi-stage: builder (Go 1.27) + runtime (amneziawg-go)
 ├── docker-compose.yml        ← production docker-compose
-├── go.mod                       ← module github.com/JohnnyVBut/cascade, Go 1.23
+├── go.mod                       ← module github.com/JohnnyVBut/cascade, Go 1.27
 └── go.sum
 ```
 
@@ -2116,7 +2116,7 @@ services:
 ### Dockerfile multi-stage
 
 ```
-Stage 1 (builder): golang:1.23-alpine
+Stage 1 (builder): golang:1.27-alpine
   CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" ./cmd/awg-easy
   Результат: статический бинарник, нет зависимостей от libc
 
