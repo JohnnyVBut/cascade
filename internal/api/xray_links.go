@@ -14,6 +14,8 @@
 package api
 
 import (
+	"context"
+	"fmt"
 	"net"
 	"time"
 
@@ -47,6 +49,21 @@ func viewLink(l xray.Link) xrayLinkView {
 		}
 	}
 	return v
+}
+
+// checkPortFree rejects a port another program listens on. Xray's config test
+// does not bind, and a process that fails to bind takes every link down.
+func checkPortFree(port int) error {
+	if port < 1 || port > 65535 {
+		return nil // reported by the link's own validation
+	}
+	var lc net.ListenConfig
+	lc.SetMultipathTCP(false)
+	l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return fmt.Errorf("port %d is already in use on this server", port)
+	}
+	return l.Close()
 }
 
 // reloadXrayLinks applies the stored links and waits for listening ports, so the
@@ -133,6 +150,11 @@ func createXrayLink(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, `mode must be "listen" or "dial"`)
 	}
 	link.AllowedNetworks = body.AllowedNetworks
+	if link.Mode == xray.LinkListen {
+		if err := checkPortFree(link.Port); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		}
+	}
 
 	created, err := xray.CreateLink(link)
 	if err != nil {
@@ -169,6 +191,13 @@ func updateXrayLink(c *fiber.Ctx) error {
 
 	xrayMu.Lock()
 	defer xrayMu.Unlock()
+
+	// Switching a listener on takes its port; while it is off nothing holds it.
+	if l, err := xray.GetLink(c.Params("id")); err == nil && *body.Enabled && !l.Enabled && l.Mode == xray.LinkListen {
+		if err := checkPortFree(l.Port); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		}
+	}
 
 	if err := xray.SetLinkEnabled(c.Params("id"), *body.Enabled); err != nil {
 		return fiber.NewError(fiber.StatusNotFound, err.Error())

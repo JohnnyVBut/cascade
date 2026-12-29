@@ -4,7 +4,9 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -357,5 +359,28 @@ func TestSettings_DNSExit(t *testing.T) {
 	}
 	if _, _, _, ok := saved.DNSRoute(); ok {
 		t.Error("no route for the server's resolver")
+	}
+}
+
+// A client must reach neither this server nor its networks, by any address, and
+// every direct way out must check the address it really connects to.
+func TestBlockedRanges_ServerItself(t *testing.T) {
+	orig := hostAddresses
+	t.Cleanup(func() { hostAddresses = orig })
+	hostAddresses = func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("203.0.113.7"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("2001:db8::7"), Mask: net.CIDRMask(64, 128)},
+			&net.IPNet{IP: net.ParseIP("10.8.0.1"), Mask: net.CIDRMask(24, 32)},
+		}, nil
+	}
+	got := blockedRanges()
+	for _, want := range []string{"203.0.113.7/32", "2001:db8::7/128", "::/128", "127.0.0.0/8"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("blockedRanges() lacks %s: %v", want, got)
+		}
+	}
+	if slices.Contains(got, "10.8.0.1/32") {
+		t.Error("private addresses are covered by the ranges, not listed again")
 	}
 }

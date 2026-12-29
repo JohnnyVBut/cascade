@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -336,7 +337,9 @@ func (m *Monitor) probeHTTP(gw Gateway, state *monitorState) {
 	if probePathsSupported {
 		var mark int
 		if mark, pathErr = m.paths.prepare(gw, state.stopCh); pathErr == nil {
-			dial = remoteclient.SafeDialContextWith(socketMark(mark))
+			// IPv4 only: the probe table holds an IPv4 route, and a marked IPv6
+			// connection would go by the main table, past the gateway.
+			dial = ipv4Only(remoteclient.SafeDialContextWith(socketMark(mark)))
 		}
 	}
 
@@ -548,6 +551,15 @@ func statusFromRate(total int, rate, thHealthy, thDegraded float64) string {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// ipv4Only makes dial connect over IPv4 whatever the address resolves to.
+func ipv4Only(dial dialFunc) dialFunc {
+	return func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return dial(ctx, "tcp4", addr)
+	}
+}
 
 // globalThresholds reads current gateway thresholds from Settings.
 // If gwWindowSeconds is non-zero, it overrides the global window.

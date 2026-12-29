@@ -662,11 +662,7 @@ func (m *Manager) RemoveForAlias(aliasID string) {
 		log.Printf("nat: RemoveForAlias %s: load rules: %v", aliasID, err)
 		return
 	}
-	for i := range rules {
-		if err := m.removeRule(&rules[i]); err != nil {
-			log.Printf("nat: RemoveForAlias %s: remove %q: %v", aliasID, rules[i].Name, err)
-		}
-	}
+	m.removeRules(rules)
 }
 
 // RestoreForAlias re-applies kernel iptables rules for all enabled NAT rules
@@ -696,14 +692,13 @@ func (m *Manager) ReapplyAll() {
 		return
 	}
 	// Remove all first — clear stale CIDR-expanded rules.
+	var enabled []NatRule
 	for i := range rules {
-		if !rules[i].Enabled {
-			continue
-		}
-		if err := m.removeRule(&rules[i]); err != nil {
-			log.Printf("nat: ReapplyAll: remove %q: %v", rules[i].Name, err)
+		if rules[i].Enabled {
+			enabled = append(enabled, rules[i])
 		}
 	}
+	m.removeRules(enabled)
 	// Re-apply with current alias content.
 	for i := range rules {
 		if !rules[i].Enabled {
@@ -716,7 +711,7 @@ func (m *Manager) ReapplyAll() {
 }
 
 // activeAddCommands returns the set of "-A POSTROUTING ..." commands that
-// every enabled NAT rule other than excludeID currently resolves to.
+// every enabled NAT rule outside excluded currently resolves to.
 //
 // Two different NAT rules can resolve to an identical iptables line — most
 // often because their source aliases overlap or briefly coincide during
@@ -728,14 +723,14 @@ func (m *Manager) ReapplyAll() {
 // client-subnet alias deleted the MASQUERADE lines a second, untouched NAT
 // rule still needed — that rule then had no working NAT until the next
 // Cascade restart (RestoreAll doesn't care about ownership, only content).
-func (m *Manager) activeAddCommands(excludeID string) (map[string]bool, error) {
+func (m *Manager) activeAddCommands(excluded map[string]bool) (map[string]bool, error) {
 	rules, err := m.GetRules()
 	if err != nil {
 		return nil, err
 	}
 	set := make(map[string]bool)
 	for i := range rules {
-		if !rules[i].Enabled || rules[i].ID == excludeID {
+		if !rules[i].Enabled || excluded[rules[i].ID] {
 			continue
 		}
 		cmds, err := m.buildCmds(&rules[i], "A")
@@ -753,26 +748,66 @@ func (m *Manager) activeAddCommands(excludeID string) (map[string]bool, error) {
 // removeRule deletes a NAT rule from the kernel, skipping any individual
 // line still required by another enabled rule (see activeAddCommands).
 func (m *Manager) removeRule(rule *NatRule) error {
+	inUse, err := m.activeAddCommands(map[string]bool{rule.ID: true})
+	if err != nil {
+		log.Printf("nat: removeRule: activeAddCommands: %v — proceeding without dedup check", err)
+	}
 	cmds, err := m.buildCmds(rule, "D")
 	if err != nil {
 		return err
 	}
-	inUse, err := m.activeAddCommands(rule.ID)
-	if err != nil {
-		log.Printf("nat: removeRule: activeAddCommands: %v — proceeding without dedup check", err)
-		inUse = nil
-	}
-	for _, cmd := range cmds {
-		if addForm := strings.Replace(cmd, "-D POSTROUTING", "-A POSTROUTING", 1); inUse[addForm] {
-			log.Printf("nat: removeRule: skip %q — still required by another enabled rule", cmd)
-			continue
-		}
+	for _, cmd := range linesToDelete(cmds, inUse, map[string]bool{}) {
 		log.Printf("nat: removeRule: %s", cmd)
 		if _, err := util.ExecDefault(cmd); err != nil {
 			return fmt.Errorf("iptables-nft: %w", err)
 		}
 	}
 	return nil
+}
+
+// removeRules deletes several rules at once. The rules being removed must not
+// protect each other's lines: otherwise a line shared by two of them would
+// survive both and keep NATing addresses that left the alias.
+func (m *Manager) removeRules(rules []NatRule) {
+	leaving := map[string]bool{}
+	for i := range rules {
+		leaving[rules[i].ID] = true
+	}
+	inUse, err := m.activeAddCommands(leaving)
+	if err != nil {
+		log.Printf("nat: removeRules: activeAddCommands: %v — proceeding without dedup check", err)
+	}
+	seen := map[string]bool{}
+	for i := range rules {
+		cmds, err := m.buildCmds(&rules[i], "D")
+		if err != nil {
+			log.Printf("nat: remove %q: %v", rules[i].Name, err)
+			continue
+		}
+		for _, cmd := range linesToDelete(cmds, inUse, seen) {
+			log.Printf("nat: remove %q: %s", rules[i].Name, cmd)
+			if _, err := util.ExecDefault(cmd); err != nil {
+				log.Printf("nat: remove %q: %v", rules[i].Name, err)
+			}
+		}
+	}
+}
+
+// linesToDelete drops the "-D" commands whose line another rule still needs or
+// that are already in seen (the kernel holds each line once).
+func linesToDelete(cmds []string, inUse, seen map[string]bool) []string {
+	var out []string
+	for _, cmd := range cmds {
+		if inUse[strings.Replace(cmd, "-D POSTROUTING", "-A POSTROUTING", 1)] {
+			log.Printf("nat: keep %q — still required by another enabled rule", cmd)
+			continue
+		}
+		if !seen[cmd] {
+			seen[cmd] = true
+			out = append(out, cmd)
+		}
+	}
+	return out
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

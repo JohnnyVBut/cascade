@@ -503,7 +503,7 @@ func TestActiveAddCommands_OverlappingSourceStillCountsOtherRule(t *testing.T) {
 	})
 
 	// Excluding NAT3 itself: only NAT2's command should show up as "in use".
-	inUse, err := m.activeAddCommands("nat3")
+	inUse, err := m.activeAddCommands(map[string]bool{"nat3": true})
 	if err != nil {
 		t.Fatalf("activeAddCommands: %v", err)
 	}
@@ -516,6 +516,29 @@ func TestActiveAddCommands_OverlappingSourceStillCountsOtherRule(t *testing.T) {
 	}
 }
 
+// Two rules leaving together must not keep each other's shared line alive.
+func TestRemovingBothSharingRulesDeletesTheLineOnce(t *testing.T) {
+	m := initTestDB(t)
+	for _, id := range []string{"a", "b"} {
+		insertNatRuleDirect(t, m, NatRule{
+			ID: id, Name: id, Source: "10.10.5.0/24", OutInterface: "enp0s3",
+			Type: "MASQUERADE", Enabled: true,
+		})
+	}
+	inUse, err := m.activeAddCommands(map[string]bool{"a": true, "b": true})
+	if err != nil {
+		t.Fatalf("activeAddCommands: %v", err)
+	}
+	del := "iptables-nft -t nat -D POSTROUTING -s 10.10.5.0/24 -o enp0s3 -j MASQUERADE"
+	seen := map[string]bool{}
+	if got := linesToDelete([]string{del}, inUse, seen); len(got) != 1 {
+		t.Errorf("first rule: %v, want the line deleted", got)
+	}
+	if got := linesToDelete([]string{del}, inUse, seen); len(got) != 0 {
+		t.Errorf("second rule: %v, want nothing (already deleted)", got)
+	}
+}
+
 func TestActiveAddCommands_DisabledRuleDoesNotCount(t *testing.T) {
 	m := initTestDB(t)
 	insertNatRuleDirect(t, m, NatRule{
@@ -523,7 +546,7 @@ func TestActiveAddCommands_DisabledRuleDoesNotCount(t *testing.T) {
 		Type: "MASQUERADE", Enabled: false, // disabled
 	})
 
-	inUse, err := m.activeAddCommands("nat3")
+	inUse, err := m.activeAddCommands(map[string]bool{"nat3": true})
 	if err != nil {
 		t.Fatalf("activeAddCommands: %v", err)
 	}
@@ -539,7 +562,7 @@ func TestActiveAddCommands_NoOverlapEmptySet(t *testing.T) {
 		Type: "MASQUERADE", Enabled: true,
 	})
 
-	inUse, err := m.activeAddCommands("nat3")
+	inUse, err := m.activeAddCommands(map[string]bool{"nat3": true})
 	if err != nil {
 		t.Fatalf("activeAddCommands: %v", err)
 	}

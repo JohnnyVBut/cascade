@@ -1007,12 +1007,12 @@ func (m *Manager) FlushAll() {
 }
 
 // rebuildChains flushes both chains, cleans up PBR routing, then re-applies
-// all enabled rules in order. Also resets fallback state.
+// all enabled rules in order. Fallback state is derived anew from the gateways.
 func (m *Manager) rebuildChains() error {
 	m.rebuildMu.Lock()
 	defer m.rebuildMu.Unlock()
 
-	// Reset fallback state — GatewayMonitor will re-emit if gateways are still down.
+	// Reset fallback state; reapplyFallbacks restores it at the end.
 	m.fallbackMu.Lock()
 	for _, t := range m.restoreTimers {
 		t.Stop()
@@ -1060,6 +1060,7 @@ func (m *Manager) rebuildChains() error {
 	}
 
 	m.applyXray(rules)
+	m.reapplyFallbacks(append(rules, m.clientExitRules()...))
 
 	// Terminal default policy for FIREWALL_FORWARD.
 	// Added AFTER all per-rule ACCEPT/DROP/REJECT commands so it is always last.
@@ -1800,6 +1801,32 @@ func (m *Manager) onGatewayUp(gatewayID string) error {
 		}
 	}
 	return nil
+}
+
+// reapplyFallbacks puts rules whose gateways are down back into fallback. A
+// rebuild has just installed the gateway routes, and the monitor reports only
+// changes of status, so nothing else would.
+func (m *Manager) reapplyFallbacks(rules []Rule) {
+	if m.gm == nil {
+		return
+	}
+	for i := range rules {
+		rule := &rules[i]
+		if !rule.Enabled || rule.Fwmark == nil {
+			continue
+		}
+		switch {
+		case rule.GatewayID != "":
+			st := m.gm.Monitor().GetStatus(rule.GatewayID).Status
+			if st == "down" || st == "admin_down" {
+				m.triggerFallback(rule, "gateway still down")
+			}
+		case rule.GatewayGroupID != "":
+			if allDown, _ := m.isGroupAllDown(rule.GatewayGroupID); allDown {
+				m.triggerFallback(rule, "gateway group still down")
+			}
+		}
+	}
 }
 
 // triggerFallback installs a blackhole or default-gateway route for table N.

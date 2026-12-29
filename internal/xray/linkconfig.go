@@ -88,6 +88,6 @@ func exitRules(allowed []string) []obj {
 		rules = append(rules, obj{"action": "allow", "ip": allowed})
 	}
 	return append(rules,
-		obj{"action": "block", "ip": privateRanges},
+		obj{"action": "block", "ip": blockedRanges()},
 		obj{"action": "allow"})
 }

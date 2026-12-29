@@ -338,3 +338,24 @@ func TestRestoreRoute_WgGatewayUsesDevOnlyRoute(t *testing.T) {
 		t.Error("fallbackActive must be cleared after a successful restore")
 	}
 }
+
+// A rebuild installs the gateway route again; a gateway that is still down
+// reports no new status, so the rebuild itself must restore the fallback.
+func TestReapplyFallbacks_GatewayStillDown(t *testing.T) {
+	m, _ := initTestDB(t)
+	_, gw1ID, gw2ID := newTestGroup(t, m)
+	cmds := captureRouteExec(t)
+	m.gm.Monitor().SetAdminDown(gw1ID, true)
+
+	m.reapplyFallbacks([]Rule{
+		{ID: "down", Enabled: true, GatewayID: gw1ID, Fwmark: fwmarkPtr(100)},
+		{ID: "up", Enabled: true, GatewayID: gw2ID, Fwmark: fwmarkPtr(101)},
+	})
+
+	if !m.fallbackActive["down"] || m.fallbackActive["up"] {
+		t.Errorf("fallbackActive = %v, want only the rule of the downed gateway", m.fallbackActive)
+	}
+	if len(*cmds) != 1 || (*cmds)[0] != "ip route replace blackhole default table 100" {
+		t.Errorf("commands = %v, want one blackhole for table 100", *cmds)
+	}
+}

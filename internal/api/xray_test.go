@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -188,4 +189,19 @@ func TestXrayLinksAPI_PairTwoHalves(t *testing.T) {
 	}
 	call(t, ta, http.MethodDelete, "/api/xray/links/"+id, token, nil, http.StatusNoContent)
 	call(t, ta, http.MethodDelete, "/api/xray/links/"+id, token, nil, http.StatusNotFound)
+}
+
+func TestCheckPortFree(t *testing.T) {
+	l, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	if err := checkPortFree(port); err == nil {
+		t.Error("a port in use must be rejected")
+	}
+	l.Close()
+	if err := checkPortFree(port); err != nil {
+		t.Errorf("a free port must pass: %v", err)
+	}
 }
