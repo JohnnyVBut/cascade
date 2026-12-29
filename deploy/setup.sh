@@ -441,7 +441,14 @@ if command -v docker &>/dev/null; then
     # Stop docker.socket first — otherwise "docker.service stopped but docker.socket still active"
     # warning appears and docker.service may not start cleanly after reinstall.
     systemctl stop docker.socket docker.service 2>/dev/null || true
-    apt-get remove -y docker.io docker-compose 2>/dev/null || true
+    # Ubuntu's compose and buildx plugins own the same files as the official
+    # ones, so they must go too. Name only installed packages: apt refuses the
+    # whole command if it does not know one of them.
+    OLD_DOCKER_PKGS=()
+    for pkg in docker.io docker-compose docker-compose-v2 docker-buildx; do
+      dpkg -l "$pkg" 2>/dev/null | grep -q '^ii' && OLD_DOCKER_PKGS+=("$pkg")
+    done
+    apt-get remove -y "${OLD_DOCKER_PKGS[@]}" 2>/dev/null || true
     curl -fsSL https://get.docker.com | sh
     systemctl restart docker
     ok "Replaced docker.io with official Docker CE $(docker --version | awk '{print $3}' | tr -d ,)"
