@@ -109,6 +109,8 @@ func main() {
 	})
 
 	// Panic recovery — turns panics into HTTP 500 without crashing the server.
+	api.AllowLargeBackups(app)
+
 	app.Use(recover.New())
 
 	// Request logging: log mutations (POST/PATCH/DELETE/PUT) and errors (4xx/5xx).

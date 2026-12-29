@@ -80,6 +80,7 @@ Version 0.9.9, changes since 0.9.8.
 - A remote server showed the local server's client groups ([#128](https://github.com/JohnnyVBut/cascade/issues/128)).
 - A manual speed test was labelled internet ([#132](https://github.com/JohnnyVBut/cascade/issues/132)).
 - The route to a gateway was lost after an interface restart.
+- An encrypted backup could not be restored from the panel, and a backup over 4 MB could not be uploaded.
 - NAT and PBR rules could be restored wrongly after alias changes and gateway failover.
 - `setup.sh` could not replace Ubuntu's Docker packages.
 - The container healthcheck no longer requires a WireGuard interface.

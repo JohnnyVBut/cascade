@@ -4648,14 +4648,15 @@ new Vue({
         this.restorePassword = '';
         this.showRestorePasswordModal = true;
       } else {
+        this.restorePassword = '';
         this._startRestorePreview(file, '');
       }
     },
 
     async confirmRestoreWithPassword() {
       this.showRestorePasswordModal = false;
+      // The password is kept: the restore itself needs it after the preview.
       await this._startRestorePreview(this.restoreFile, this.restorePassword);
-      this.restorePassword = '';
     },
 
     // Step 1: preview — upload file, get interface mapping info.
@@ -4688,6 +4689,7 @@ new Vue({
       // Only send ifaceMap if remapping is actually needed.
       const ifaceMap = (this.restorePreview && this.restorePreview.needsRemap) ? this.restoreIfaceMap : null;
       await this._doRestore(file, password, ifaceMap);
+      this.restorePassword = '';
       this.restoreFile = null;
       this.restorePreview = null;
       this.restoreIfaceMap = {};

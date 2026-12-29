@@ -155,6 +155,10 @@ func systemBackup(c *fiber.Ctx) error {
 	}
 
 	if body.IncludeMetrics {
+		// Recent samples are still in the WAL, as with the main database.
+		if _, err := db.MetricsDB().Exec(`PRAGMA wal_checkpoint(FULL)`); err != nil {
+			log.Printf("system/backup: metrics wal_checkpoint: %v (non-fatal)", err)
+		}
 		_ = addFileToTar(tw, filepath.Join(systemDataDir, "metrics.db"), "metrics.db")
 	}
 
@@ -270,6 +274,7 @@ func systemRestore(c *fiber.Ctx) error {
 	defer gr.Close()
 	tr := tar.NewReader(gr)
 	restored := 0
+	withMetrics := false
 	sep := string(os.PathSeparator)
 	for {
 		header, err := tr.Next()
@@ -293,6 +298,11 @@ func systemRestore(c *fiber.Ctx) error {
 		case tar.TypeDir:
 			_ = os.MkdirAll(target, 0755)
 		case tar.TypeReg:
+			if header.Name == "metrics.db" {
+				// Stop the collector from writing into the file being replaced.
+				_ = db.MetricsDB().Close()
+				withMetrics = true
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				continue
 			}
@@ -312,6 +322,11 @@ func systemRestore(c *fiber.Ctx) error {
 	// with the newly written DB file and would cause "malformed" on restart.
 	for _, dbName := range []string{"cascade.db", "awg.db", "wireguard.db"} {
 		base := filepath.Join(systemDataDir, dbName)
+		os.Remove(base + "-wal")
+		os.Remove(base + "-shm")
+	}
+	if withMetrics {
+		base := filepath.Join(systemDataDir, "metrics.db")
 		os.Remove(base + "-wal")
 		os.Remove(base + "-shm")
 	}
