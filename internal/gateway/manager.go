@@ -150,16 +150,40 @@ func (m *Manager) CreateGateway(inp GatewayInput) (*Gateway, error) {
 // where the kernel has no route to the inner peer IP.
 // Errors are logged and ignored — monitoring degrades gracefully.
 func ensureHostRoute(ip, dev string) {
-	if ip == "" || dev == "" {
+	cmd := hostRouteCmd(ip, dev)
+	if cmd == "" {
 		return
+	}
+	if _, err := util.ExecDefault(cmd); err != nil {
+		log.Printf("gateway: ensureHostRoute %s dev %s: %v (monitoring may degrade)", ip, dev, err)
+	}
+}
+
+// hostRouteCmd returns the command that installs the host route of a gateway,
+// or "" if the gateway needs none.
+func hostRouteCmd(ip, dev string) string {
+	if ip == "" || dev == "" {
+		return ""
 	}
 	// Skip non-WireGuard interfaces (eth0, ens3, etc.) — they don't need this.
 	if !strings.HasPrefix(dev, "wg") && !strings.HasPrefix(dev, "awg") {
+		return ""
+	}
+	return fmt.Sprintf("ip route replace %s/32 dev %s", ip, dev)
+}
+
+// RestoreHostRoutes puts back the host routes of all gateways on dev. The kernel
+// drops them together with the interface, so it must run after every start.
+func (m *Manager) RestoreHostRoutes(dev string) {
+	gateways, err := m.GetGateways()
+	if err != nil {
+		log.Printf("gateway: restore host routes on %s: %v", dev, err)
 		return
 	}
-	cmd := fmt.Sprintf("ip route replace %s/32 dev %s", ip, dev)
-	if _, err := util.ExecDefault(cmd); err != nil {
-		log.Printf("gateway: ensureHostRoute %s/32 dev %s: %v (monitoring may degrade)", ip, dev, err)
+	for _, gw := range gateways {
+		if gw.Interface == dev {
+			ensureHostRoute(gw.GatewayIP, gw.Interface)
+		}
 	}
 }
 
@@ -198,6 +222,7 @@ func (m *Manager) UpdateGateway(id string, inp GatewayInput) (*Gateway, error) {
 		gw.MonitorRule != existing.MonitorRule
 
 	if otherChanged {
+		ensureHostRoute(gw.GatewayIP, gw.Interface)
 		m.monitor.Start(gw)
 	} else if adminDownChanged {
 		m.monitor.SetAdminDown(gw.ID, gw.AdminDown)
@@ -908,6 +933,9 @@ var gwInstance *Manager
 // SetInstance stores the initialized Manager for package-level access.
 // Must be called from main() before serving requests.
 func SetInstance(m *Manager) { gwInstance = m }
+
+// TryGet returns the package-level Manager, or nil if it is not set yet.
+func TryGet() *Manager { return gwInstance }
 
 // Get returns the package-level Manager singleton.
 // Panics with a clear message if SetInstance was not called (programming error).

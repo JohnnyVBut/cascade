@@ -34,6 +34,7 @@ import (
 	"github.com/JohnnyVBut/cascade/internal/awgparams"
 	"github.com/JohnnyVBut/cascade/internal/db"
 	"github.com/JohnnyVBut/cascade/internal/firewall"
+	"github.com/JohnnyVBut/cascade/internal/gateway"
 	"github.com/JohnnyVBut/cascade/internal/peer"
 	"github.com/JohnnyVBut/cascade/internal/routing"
 	"github.com/JohnnyVBut/cascade/internal/tc"
@@ -859,6 +860,12 @@ func (t *TunnelInterface) Start() error {
 		default:
 			return fmt.Errorf("start %s: %w", t.ID, err)
 		}
+	}
+
+	// Gateway host routes go away with the interface. Restore them before the
+	// callers re-add static routes, which may use these gateways as next hop.
+	if gw := gateway.TryGet(); gw != nil {
+		gw.RestoreHostRoutes(t.ID)
 	}
 
 	t.Enabled = true
