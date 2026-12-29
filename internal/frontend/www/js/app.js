@@ -512,7 +512,6 @@ new Vue({
       ifaceName: '',
       // step 2
       selectedIfaceIds: [],
-      createSrcAlias: true,
       srcAliasName: '',
       // inline create interface mini-form
       showInlineCreate: false,
@@ -560,7 +559,6 @@ new Vue({
       addRemoteSkipTLS: false, addRemoteLoading: false,
       // step 2 — source
       selectedIfaceIds: [],
-      createSrcAlias: true,
       srcAliasName: '',
       // step 3 — destination
       dstType: 'all',
@@ -2329,9 +2327,10 @@ new Vue({
       this.kernelRoutes = [];
       this.firewallRules = [];
       this.aliases = [];
+      this.clientGroups = [];
       this.switchPage('dashboard');
       try {
-        await Promise.all([this.loadTunnelInterfaces(), this.loadSettings()]);
+        await Promise.all([this.loadTunnelInterfaces(), this.loadSettings(), this.loadClientGroups()]);
       } catch (err) {
         this.showToast(`Failed to connect to ${remote.name}: ${err.message}`, 'error');
         this.switchToLocal();
@@ -2351,11 +2350,13 @@ new Vue({
       this.kernelRoutes = [];
       this.firewallRules = [];
       this.aliases = [];
+      this.clientGroups = [];
       this.switchPage('dashboard');
       // Must reload interfaces explicitly: refreshAllPeers() iterates
       // tunnelInterfaces, so it returns nothing until they are populated.
       this.loadTunnelInterfaces();
       this.loadSettings();
+      this.loadClientGroups();
     },
 
     async addRemote() {
@@ -6573,7 +6574,6 @@ async loadXray() {
       w.preview = null;
       w.ifaceName = '';
       w.selectedIfaceIds = [];
-      w.createSrcAlias = true;
       w.srcAliasName = '';
       w.showInlineCreate = false;
       w.inlineIfaceName = '';
@@ -6594,7 +6594,7 @@ async loadXray() {
       w.applying = false;
       w.steps = [];
       w.createdIfaceId = '';
-      w.createdSrcAliasId = '';
+      w.createdSrcAliasId = ''; w.dstReady = false; w.exitReady = false;
       w.createdDstAliasId = '';
       w.createdGatewayId = '';
       w.createdFwRuleId = '';
@@ -6776,7 +6776,7 @@ async loadXray() {
       }
 
       // Step 3: Source alias
-      if (w.createSrcAlias && w.selectedIfaceIds.length > 0) {
+      if (w.selectedIfaceIds.length > 0) {
         const s2 = this.wizardUplinkStepAdd('Creating source alias');
         this.wizardUplinkStepSet(s2, 'running');
         try {
@@ -6818,6 +6818,7 @@ async loadXray() {
             if (st.status === 'done') { finished = true; }
             if (st.status === 'error') throw new Error(st.error || 'Generation failed');
           }
+          w.dstReady = true;
           this.wizardUplinkStepSet(s3, 'ok', w.dstAliasName + ' created');
         } catch (e) {
           this.wizardUplinkStepSet(s3, 'warn', e.message + ' — continuing');
@@ -6858,36 +6859,7 @@ async loadXray() {
         this.wizardUplinkStepSet(s5, 'warn', e.message + ' — continuing');
       }
 
-      // Step 7: Firewall PBR rule
-      const s6 = this.wizardUplinkStepAdd('Creating firewall PBR rule');
-      this.wizardUplinkStepSet(s6, 'running');
-      try {
-        const srcPart = w.createdSrcAliasId
-          ? { type: 'alias', aliasId: w.createdSrcAliasId }
-          : { type: 'any' };
-        const dstPart = w.dstType === 'all'
-          ? { type: 'any' }
-          : w.createdDstAliasId
-            ? { type: 'alias', aliasId: w.createdDstAliasId, invert: w.dstNegate }
-            : { type: 'any' };
-        const res = await this.api.createFirewallRule({
-          name: w.fwRuleName || ('pbr-' + base),
-          interface: 'any',
-          protocol: 'any',
-          source: srcPart,
-          destination: dstPart,
-          action: 'accept',
-          gatewayId: gatewayId || undefined,
-          fallbackToDefault: w.fallback === 'allow',
-        });
-        w.createdFwRuleId = (res.rule || res).id || '';
-        await this.api.applyFirewallRules();
-        this.wizardUplinkStepSet(s6, 'ok', w.fwRuleName);
-      } catch (e) {
-        this.wizardUplinkStepSet(s6, 'warn', e.message + ' — continuing');
-      }
-
-      // Step 8: NAT MASQUERADE
+      // Step 7: NAT MASQUERADE
       const s7 = this.wizardUplinkStepAdd('Creating NAT MASQUERADE rule');
       this.wizardUplinkStepSet(s7, 'running');
       try {
@@ -6896,12 +6868,37 @@ async loadXray() {
           outInterface: ifaceId,
           type: 'MASQUERADE',
         };
-        if (w.createdSrcAliasId) natBody.sourceAliasId = w.createdSrcAliasId;
+        if (!w.createdSrcAliasId) throw new Error('No source alias — NAT rule not created');
+        natBody.sourceAliasId = w.createdSrcAliasId;
         const res = await this.api.createNatRule(natBody);
         w.createdNatRuleId = (res.rule || res).id || '';
+        w.exitReady = true;
         this.wizardUplinkStepSet(s7, 'ok', w.natRuleName);
       } catch (e) {
         this.wizardUplinkStepSet(s7, 'warn', e.message);
+      }
+
+      // Step 8: Firewall PBR rule. Last on purpose: it moves clients into the
+      // uplink, which works only once NAT is in place.
+      const s6 = this.wizardUplinkStepAdd('Creating firewall PBR rule');
+      this.wizardUplinkStepSet(s6, 'running');
+      try {
+        const { srcPart, dstPart } = this.wizardRuleEndpoints(w, gatewayId);
+        const res = await this.api.createFirewallRule({
+          name: w.fwRuleName || ('pbr-' + base),
+          interface: 'any',
+          protocol: 'any',
+          source: srcPart,
+          destination: dstPart,
+          action: 'accept',
+          gatewayId,
+          fallbackToDefault: w.fallback === 'allow',
+        });
+        w.createdFwRuleId = (res.rule || res).id || '';
+        await this.api.applyFirewallRules();
+        this.wizardUplinkStepSet(s6, 'ok', w.fwRuleName);
+      } catch (e) {
+        this.wizardUplinkStepSet(s6, 'warn', e.message + ' — continuing');
       }
 
       w.applying = false;
@@ -6919,13 +6916,13 @@ async loadXray() {
       w.addRemoteName = ''; w.addRemoteURL = ''; w.addRemoteMode = 'password';
       w.addRemoteUser = ''; w.addRemotePass = ''; w.addRemoteToken = '';
       w.addRemoteSkipTLS = false; w.addRemoteLoading = false;
-      w.selectedIfaceIds = []; w.createSrcAlias = true; w.srcAliasName = '';
+      w.selectedIfaceIds = []; w.srcAliasName = '';
       w.dstType = 'all'; w.dstCountries = []; w.dstASN = ''; w.dstNegate = false; w.dstAliasName = '';
       w.protocol = 'wireguard'; w.mssClamp = true; w.fallback = 'drop';
       w.localIfaceName = ''; w.remoteIfaceName = ''; w.gatewayName = ''; w.fwRuleName = '';
       w.applying = false; w.steps = [];
       w.createdLocalIfaceId = ''; w.createdRemoteIfaceId = '';
-      w.createdSrcAliasId = ''; w.createdDstAliasId = '';
+      w.createdSrcAliasId = ''; w.createdDstAliasId = ''; w.dstReady = false; w.exitReady = false;
       w.createdGatewayId = ''; w.createdFwRuleId = '';
       w.done = false; w.fatalError = '';
       try {
@@ -7026,6 +7023,19 @@ async loadXray() {
         if (!inUse) return { localAddr: localIP + '/30', remoteAddr: remoteIP + '/30', localIP, remoteIP };
       }
       return null;
+    },
+
+    // Source and destination of a wizard's PBR rule. Throws rather than fall back
+    // to "any": such a rule would send the traffic of everyone into the tunnel.
+    wizardRuleEndpoints(w, gatewayId) {
+      if (!w.createdSrcAliasId) throw new Error('No source alias — PBR rule not created');
+      if (!gatewayId) throw new Error('No gateway — PBR rule not created');
+      if (!w.exitReady) throw new Error('NAT or return route is missing — PBR rule not created');
+      const srcPart = { type: 'alias', aliasId: w.createdSrcAliasId };
+      if (w.dstType === 'all') return { srcPart, dstPart: { type: 'any' } };
+      // An empty destination list with "invert" matches everything.
+      if (!w.dstReady) throw new Error('Destination list is not ready — PBR rule not created');
+      return { srcPart, dstPart: { type: 'alias', aliasId: w.createdDstAliasId, invert: w.dstNegate } };
     },
 
     wizardS2SStepAdd(label) {
@@ -7178,7 +7188,7 @@ async loadXray() {
       }
 
       // Step 6: Source alias
-      if (w.createSrcAlias && w.selectedIfaceIds.length > 0) {
+      if (w.selectedIfaceIds.length > 0) {
         const s4 = this.wizardS2SStepAdd('Creating source alias');
         this.wizardS2SStepSet(s4, 'running');
         try {
@@ -7212,6 +7222,7 @@ async loadXray() {
             if (st.status === 'done') { finished = true; }
             if (st.status === 'error') throw new Error(st.error || 'Generation failed');
           }
+          w.dstReady = true;
           this.wizardS2SStepSet(s5, 'ok', w.dstAliasName + ' created');
         } catch (e) {
           this.wizardS2SStepSet(s5, 'warn', e.message + ' — continuing');
@@ -7252,31 +7263,8 @@ async loadXray() {
         this.wizardS2SStepSet(s7, 'warn', e.message + ' — continuing');
       }
 
-      // Step 9: Local PBR firewall rule
-      const s8 = this.wizardS2SStepAdd('Creating firewall PBR rule');
-      this.wizardS2SStepSet(s8, 'running');
-      try {
-        const srcPart = w.createdSrcAliasId ? { type: 'alias', aliasId: w.createdSrcAliasId } : { type: 'any' };
-        const dstPart = w.dstType === 'all' ? { type: 'any' }
-          : w.createdDstAliasId ? { type: 'alias', aliasId: w.createdDstAliasId, invert: w.dstNegate } : { type: 'any' };
-        const res = await this.api.createFirewallRule({
-          name: w.fwRuleName,
-          interface: 'any',
-          protocol: 'any',
-          source: srcPart,
-          destination: dstPart,
-          action: 'accept',
-          gatewayId: gatewayId || undefined,
-          fallbackToDefault: w.fallback === 'allow',
-        });
-        w.createdFwRuleId = (res.rule || res).id || '';
-        await this.api.applyFirewallRules();
-        this.wizardS2SStepSet(s8, 'ok', w.fwRuleName);
-      } catch (e) {
-        this.wizardS2SStepSet(s8, 'warn', e.message + ' — continuing');
-      }
-
-      // Step 10: Remote return route (client subnets → local S2S IP)
+      let returnRoutesReady = false;
+      // Step 9: Remote return route (client subnets → local S2S IP)
       const s9 = this.wizardS2SStepAdd('Adding return routes on remote');
       this.wizardS2SStepSet(s9, 'running');
       try {
@@ -7290,6 +7278,7 @@ async loadXray() {
               enabled: true,
             }})
           ));
+          returnRoutesReady = true;
           this.wizardS2SStepSet(s9, 'ok', subnets.join(', '));
         } else {
           this.wizardS2SStepSet(s9, 'warn', 'No subnets selected — skipped');
@@ -7298,7 +7287,7 @@ async loadXray() {
         this.wizardS2SStepSet(s9, 'warn', e.message + ' — continuing');
       }
 
-      // Step 11: Remote NAT MASQUERADE on system interface
+      // Step 10: Remote NAT MASQUERADE on system interface
       const s10 = this.wizardS2SStepAdd('Adding NAT on remote');
       this.wizardS2SStepSet(s10, 'running');
       try {
@@ -7307,19 +7296,43 @@ async loadXray() {
         const sysIface = ifaces.find(i => !i.name.startsWith('wg') && !i.name.startsWith('awg') && i.name !== 'lo');
         if (!sysIface) throw new Error('No system interface found on remote');
         const natBody = { name: 'nat-' + w.remoteIfaceName, outInterface: sysIface.name, type: 'MASQUERADE' };
-        if (w.createdSrcAliasId) {
-          // Create matching alias on remote too
-          const srcSubnets = this.wizardS2SSelectedSubnets();
-          const remoteAlias = await this.api.remoteCall({ remoteId: rid, method: 'post', path: '/aliases', body: {
-            name: w.srcAliasName + '-remote', type: 'network', entries: srcSubnets,
-          }});
-          const remoteAliasId = (remoteAlias.alias || remoteAlias).id || '';
-          if (remoteAliasId) natBody.sourceAliasId = remoteAliasId;
-        }
+        if (!w.createdSrcAliasId) throw new Error('No source alias — NAT rule not created');
+        // Create matching alias on remote too
+        const srcSubnets = this.wizardS2SSelectedSubnets();
+        const remoteAlias = await this.api.remoteCall({ remoteId: rid, method: 'post', path: '/aliases', body: {
+          name: w.srcAliasName + '-remote', type: 'network', entries: srcSubnets,
+        }});
+        const remoteAliasId = (remoteAlias.alias || remoteAlias).id || '';
+        if (!remoteAliasId) throw new Error('No source alias on remote — NAT rule not created');
+        natBody.sourceAliasId = remoteAliasId;
         await this.api.remoteCall({ remoteId: rid, method: 'post', path: '/nat/rules', body: natBody });
+        w.exitReady = returnRoutesReady;
         this.wizardS2SStepSet(s10, 'ok', sysIface.name);
       } catch (e) {
         this.wizardS2SStepSet(s10, 'warn', e.message + ' — continuing');
+      }
+
+      // Step 11: Local PBR firewall rule. Last on purpose: it moves clients into
+      // the tunnel, which works only once the remote can answer them.
+      const s8 = this.wizardS2SStepAdd('Creating firewall PBR rule');
+      this.wizardS2SStepSet(s8, 'running');
+      try {
+        const { srcPart, dstPart } = this.wizardRuleEndpoints(w, gatewayId);
+        const res = await this.api.createFirewallRule({
+          name: w.fwRuleName,
+          interface: 'any',
+          protocol: 'any',
+          source: srcPart,
+          destination: dstPart,
+          action: 'accept',
+          gatewayId,
+          fallbackToDefault: w.fallback === 'allow',
+        });
+        w.createdFwRuleId = (res.rule || res).id || '';
+        await this.api.applyFirewallRules();
+        this.wizardS2SStepSet(s8, 'ok', w.fwRuleName);
+      } catch (e) {
+        this.wizardS2SStepSet(s8, 'warn', e.message + ' — continuing');
       }
 
       w.applying = false;

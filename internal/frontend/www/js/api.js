@@ -369,12 +369,12 @@ class API {
    * @returns {{ params, profiles[, template] }}
    */
   async generateTemplate({ profile, intensity, host, browser, iterCount, jc, saveName,
-    headerProtection, contentPadding, randomizeTimers } = {}) {
+    headerProtection, contentPadding, randomizeTimers, randomTrailers, disableCookies } = {}) {
     return this.call({
       method: 'post',
       path: '/templates/generate',
       body: { profile, intensity, host, browser, iterCount, jc, saveName,
-        headerProtection, contentPadding, randomizeTimers },
+        headerProtection, contentPadding, randomizeTimers, randomTrailers, disableCookies },
     });
   }
 

@@ -5512,7 +5512,7 @@
                           <div :style="{ color: theme === 'dark' ? '#737373' : '#9ca3af' }">
                             {{ r.startedAt ? new Date(r.startedAt).toLocaleString() : '' }}
                             · {{ r.duration }}s · {{ r.streams }}×
-                            · <span :style="{ color: r.via === 'tunnel' ? '#8b5cf6' : '#6b7280' }">{{ r.via === 'tunnel' ? '🔒 tunnel' : '🌐 internet' }}</span>
+                            · <span :style="{ color: r.via === 'tunnel' ? '#8b5cf6' : '#6b7280' }">{{ r.via === 'tunnel' ? '🔒 tunnel' : r.via === 'manual' ? '⚙️ manual' : '🌐 internet' }}</span>
                           </div>
                           <div v-if="r.status === 'error'" style="color:#dc2626;">{{ r.error }}</div>
                           <div v-if="r.status === 'running'" style="color:#f59e0b;">running…</div>
@@ -9230,16 +9230,13 @@
             <!-- Source alias option -->
             <div style="border-radius:8px; padding:12px 16px; margin-bottom:24px;"
                  :style="{ background: theme==='dark' ? '#404040' : '#f9fafb', border: '1px solid ' + (theme==='dark' ? '#525252' : '#e5e7eb') }">
-              <label style="display:flex; align-items:center; gap:10px; cursor:pointer; margin-bottom:8px;">
-                <input type="checkbox" v-model="wizardUplink.createSrcAlias" style="width:16px; height:16px;" />
-                <span class="text-sm font-medium dark:text-neutral-300">Create source alias with selected subnets</span>
-              </label>
-              <div v-if="wizardUplink.createSrcAlias" style="display:flex; align-items:center; gap:8px;">
+              <div class="text-sm font-medium dark:text-neutral-300" style="margin-bottom:8px;">Source alias with selected subnets</div>
+              <div style="display:flex; align-items:center; gap:8px;">
                 <input v-model="wizardUplink.srcAliasName" type="text" placeholder="src-my-uplink"
                        style="border-radius:6px; padding:6px 10px; font-size:0.85rem; flex:1;"
                        :style="{ background: theme==='dark' ? '#2a2a2a' : '#fff', color: theme==='dark' ? '#e5e5e5' : '#111827', border: theme==='dark' ? '1px solid #525252' : '1px solid #d1d5db' }" />
               </div>
-              <div v-if="wizardUplink.createSrcAlias && wizardUplink.selectedIfaceIds.length > 0"
+              <div v-if="wizardUplink.selectedIfaceIds.length > 0"
                    class="text-xs" style="margin-top:6px;"
                    :style="{ color: theme==='dark' ? '#9ca3af' : '#6b7280' }">
                 Will contain: {{ wizardUplinkSelectedSubnets().join(', ') }}
@@ -9393,7 +9390,7 @@
                   <input v-model="wizardUplink.natRuleName" type="text" style="flex:1; border-radius:5px; padding:5px 8px; font-size:0.83rem;"
                          :style="{ background: theme==='dark' ? '#2a2a2a' : '#fff', color: theme==='dark' ? '#e5e5e5' : '#111827', border: theme==='dark' ? '1px solid #525252' : '1px solid #d1d5db' }" />
                 </div>
-                <div v-if="wizardUplink.createSrcAlias" style="display:flex; align-items:center; gap:10px;">
+                <div style="display:flex; align-items:center; gap:10px;">
                   <span class="text-xs" style="width:110px; flex-shrink:0;" :style="{ color: theme==='dark' ? '#9ca3af' : '#6b7280' }">Source alias</span>
                   <input v-model="wizardUplink.srcAliasName" type="text" style="flex:1; border-radius:5px; padding:5px 8px; font-size:0.83rem;"
                          :style="{ background: theme==='dark' ? '#2a2a2a' : '#fff', color: theme==='dark' ? '#e5e5e5' : '#111827', border: theme==='dark' ? '1px solid #525252' : '1px solid #d1d5db' }" />
@@ -9651,10 +9648,8 @@
             </div>
 
             <div style="display:flex; align-items:center; gap:10px; margin-top:16px; margin-bottom:20px; flex-wrap:wrap;">
-              <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; cursor:pointer;" class="dark:text-neutral-300">
-                <input type="checkbox" v-model="wizardS2S.createSrcAlias" /> Create source alias
-              </label>
-              <input v-if="wizardS2S.createSrcAlias" v-model="wizardS2S.srcAliasName" type="text" placeholder="Alias name"
+              <span class="dark:text-neutral-300" style="font-size:0.85rem;">Source alias</span>
+              <input v-model="wizardS2S.srcAliasName" type="text" placeholder="Alias name"
                      style="border-radius:6px; padding:6px 10px; font-size:0.85rem; flex:1; min-width:140px;"
                      :style="{ background: theme==='dark' ? '#1a1a1a' : '#fff', color: theme==='dark' ? '#e5e5e5' : '#111827', border: theme==='dark' ? '1px solid #525252' : '1px solid #d1d5db' }" />
             </div>
@@ -9662,7 +9657,7 @@
             <div style="display:flex; justify-content:space-between;">
               <button @click="wizardS2S.step = 1" style="padding:9px 20px; border-radius:8px; cursor:pointer; font-size:0.85rem; background:transparent;"
                       :style="{ border: '1px solid ' + (theme==='dark' ? '#525252' : '#d1d5db'), color: theme==='dark' ? '#9ca3af' : '#6b7280' }">← Back</button>
-              <button @click="wizardS2S.step = 3" style="padding:9px 24px; border-radius:8px; border:none; cursor:pointer; font-size:0.9rem; font-weight:600; background:#3b82f6; color:#fff;">Next →</button>
+              <button @click="wizardS2S.step = 3" :disabled="wizardS2S.selectedIfaceIds.length === 0" style="padding:9px 24px; border-radius:8px; border:none; cursor:pointer; font-size:0.9rem; font-weight:600; background:#3b82f6; color:#fff;" :style="wizardS2S.selectedIfaceIds.length === 0 ? 'opacity:0.4;cursor:not-allowed;' : ''">Next →</button>
             </div>
           </div><!-- /step 2 -->
 
@@ -9759,7 +9754,7 @@
                            style="flex:1; border-radius:6px; padding:5px 8px; font-size:0.82rem;"
                            :style="{ background: theme==='dark' ? '#1a1a1a' : '#fff', color: theme==='dark' ? '#e5e5e5' : '#111827', border: theme==='dark' ? '1px solid #525252' : '1px solid #d1d5db' }" />
                   </div>
-                  <div v-if="wizardS2S.createSrcAlias" style="display:flex; align-items:center; gap:8px;">
+                  <div style="display:flex; align-items:center; gap:8px;">
                     <span class="text-xs text-gray-400" style="width:130px; flex-shrink:0;">Source alias</span>
                     <input v-model="wizardS2S.srcAliasName" type="text"
                            style="flex:1; border-radius:6px; padding:5px 8px; font-size:0.82rem;"

@@ -204,6 +204,8 @@ func updateRoute(c *fiber.Ctx) error {
 	if err := c.BodyParser(&upd); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
 	}
+	_, hasDescription := raw["description"]
+	upd.KeepDescription = !hasDescription
 	r, err := routing.Get().UpdateRoute(id, upd)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())

@@ -45,6 +45,9 @@ type Route struct {
 	GatewayID      string `json:"gatewayId"`      // linked Gateway — resolves via/dev dynamically
 	GatewayGroupID string `json:"gatewayGroupId"` // linked GatewayGroup — failover between tiers
 	CreatedAt      string `json:"createdAt"`
+	// KeepDescription tells UpdateRoute that the request did not mention the
+	// description, so an empty one does not mean "clear it".
+	KeepDescription bool `json:"-"`
 }
 
 // RoutingTable is a kernel routing table discovered via ip rule show + rt_tables.
@@ -777,7 +780,7 @@ func (m *Manager) UpdateRoute(id string, data Route) (*Route, error) {
 	// Save old values for kernel rollback.
 	old := *r
 
-	if data.Description != "" {
+	if !data.KeepDescription {
 		r.Description = data.Description
 	}
 	if data.Destination != "" {
