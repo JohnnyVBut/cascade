@@ -26,6 +26,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	"github.com/gofiber/fiber/v2/middleware/session"
 	totpLib "github.com/pquerna/otp/totp"
+	"github.com/valyala/fasthttp"
 
 	"github.com/JohnnyVBut/cascade/internal/tokens"
 	"github.com/JohnnyVBut/cascade/internal/users"
@@ -76,6 +77,30 @@ func InitAuth(passwordHash string) {
 		CookieHTTPOnly: true,
 		CookieSameSite: "Strict",
 	})
+}
+
+// SecureCookies marks the cookies of a response "Secure" when the browser came
+// over HTTPS (Fiber reads X-Forwarded-Proto, which the web server sets). It is
+// not a fixed setting: the panel may also be opened over plain HTTP by address
+// (no web server in front), where a browser drops Secure cookies and nobody
+// could log in.
+func SecureCookies(c *fiber.Ctx) error {
+	err := c.Next()
+	if c.Protocol() != "https" {
+		return err
+	}
+	var names []string
+	c.Response().Header.VisitAllCookie(func(k, _ []byte) { names = append(names, string(k)) })
+	for _, name := range names {
+		ck := fasthttp.AcquireCookie()
+		ck.SetKey(name)
+		if c.Response().Header.Cookie(ck) {
+			ck.SetSecure(true)
+			c.Response().Header.SetCookie(ck)
+		}
+		fasthttp.ReleaseCookie(ck)
+	}
+	return err
 }
 
 // ── Middleware ────────────────────────────────────────────────────────────────

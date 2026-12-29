@@ -54,6 +54,22 @@ endpoint is infeasible.
 
 ---
 
+## Roles and session cookie
+
+The first user is the administrator. A user without the admin role can read the
+configuration without keys and change only their own password, TOTP and API
+tokens. Peer configs, QR codes, exports, backups, diagnostics, Xray and the
+remote proxy are admin only. Unknown write routes are denied by default.
+
+The session cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` when the
+browser connects over HTTPS. A panel opened over plain HTTP gets it without
+`Secure`, otherwise nobody could log in.
+
+Until the first user is created the API is open to anyone who knows the admin
+path: create the administrator right after installation.
+
+---
+
 ## Vulnerability assessment
 
 ### ✅ SQL Injection — not vulnerable

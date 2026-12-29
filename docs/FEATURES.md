@@ -351,7 +351,9 @@ Per-IP bandwidth enforcement for groups of VPN clients using Linux Traffic Contr
 
 - Client entry over VLESS: Reality and/or XHTTP behind Caddy
 - Clients with share links and QR codes, process status and log
-- Admin only; per-client exit and speed limits are not implemented yet
+- Per-client exit: direct, by PBR rules, through a gateway or a group
+- Choice of path for client DNS; server-to-server links over VLESS used as gateways
+- Admin only; per-client speed limits are not implemented yet
 
 ---
 
@@ -360,7 +362,7 @@ Per-IP bandwidth enforcement for groups of VPN clients using Linux Traffic Contr
 | Feature | Status |
 |---------|--------|
 | Admin tunnel full migration | Partial — client list returns `[]` |
-| RBAC (roles: admin / operator / viewer) | Designed, not implemented |
+| RBAC (roles: admin / operator / viewer) | Partial: admin and read-only user; `operator` not implemented |
 | Telegram bot notifications | Wishlist |
 | VPN-only management access | Wishlist |
 | UI config via API (no docker-compose edit) | Wishlist |

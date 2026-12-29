@@ -133,6 +133,7 @@ func main() {
 	// Must be registered BEFORE the static middleware so /api/* requests are
 	// handled by the API handlers and not swallowed by the SPA fallback.
 	apiGroup := app.Group("/api")
+	apiGroup.Use(api.SecureCookies)
 
 	// ── Unprotected routes (health + auth) ───────────────────────────────────
 	apiGroup.Get("/health", func(c *fiber.Ctx) error {

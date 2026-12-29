@@ -31,6 +31,7 @@
 
 ## Contents
 
+- [What's new](#-whats-new)
 - [Features](#-features)
 - [Requirements](#-requirements)
 - [I'm new here — install Cascade](#-im-new-here--install-cascade)
@@ -48,10 +49,47 @@
 
 ---
 
+## 🆕 What's new
+
+Version 0.9.9, changes since 0.9.8.
+
+### New
+
+- **Client access over VLESS** (Reality and XHTTP): clients with share links and QR codes, a per-client exit (direct, PBR rules, gateway or group) and a choice of path for their DNS. [How to set up](docs/USER_MANUAL.en.md#18-vless-entry-xray-)
+- **Server links over VLESS**: an HTTPS-looking connection between two servers that works as a gateway, with group failover. [How to set up](docs/USER_MANUAL.en.md#19-server-links-over-vless-)
+
+### ⚠️ Check when upgrading
+
+- **A PBR rule without "Fallback to Default"** no longer lets traffic out directly while the route through its gateway is missing: the traffic is blocked.
+- **The HTTP gateway check** goes through the gateway itself, not the server's default route. The other side must give the gateway interface address internet access (NAT), otherwise the gateway shows as down.
+- **A password in the `Authorization` header is no longer accepted.** Scripts need an API token: `Authorization: Bearer <token>`.
+- **A user without the admin role** can only read the configuration without keys and change their own password, TOTP and tokens.
+
+### Security
+
+- Closed ways to run commands on the server through panel fields.
+- Closed a two-factor authentication bypass; TOTP code guessing is limited.
+- The session cookie is marked `Secure` over HTTPS.
+
+### Fixed
+
+- The S2S and WireGuard uplink wizards could send everyone's traffic into the tunnel or leave clients without internet ([#133](https://github.com/JohnnyVBut/cascade/issues/133)).
+- Random trails and Disable cookies were lost when generating a profile ([#123](https://github.com/JohnnyVBut/cascade/issues/123)).
+- A static route description could not be cleared ([#126](https://github.com/JohnnyVBut/cascade/issues/126)).
+- A remote server showed the local server's client groups ([#128](https://github.com/JohnnyVBut/cascade/issues/128)).
+- A manual speed test was labelled internet ([#132](https://github.com/JohnnyVBut/cascade/issues/132)).
+- The route to a gateway was lost after an interface restart.
+- NAT and PBR rules could be restored wrongly after alias changes and gateway failover.
+- `setup.sh` could not replace Ubuntu's Docker packages.
+- The container healthcheck no longer requires a WireGuard interface.
+
+---
+
 ## ✨ Features
 
 | Module | Description |
 |--------|-------------|
+| 🥷 **VLESS (Xray)** | Client access over VLESS (Reality, XHTTP) with a per-client exit; server-to-server links over VLESS that work as gateways |
 | 🔌 **Interfaces** | Multiple WireGuard / AmneziaWG tunnel interfaces (2.0 and **3.0**), quick-create in one click, import `.conf` as uplink, per-interface MSS clamping |
 | 👥 **Peers** | Client and site-to-site (S2S) interconnect peers with QR codes, lifetime traffic stats, per-client bandwidth limiting and group membership |
 | 🌐 **Routing** | Static routes, policy-based routing (PBR), kernel route inspection, OSPF is on plans |

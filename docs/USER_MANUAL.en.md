@@ -19,6 +19,8 @@
 15. [Monitoring & Diagnostics 🆕](#15-monitoring--diagnostics-)
 16. [Rate Limits 🆕](#16-rate-limits-)
 17. [Wizards 🆕](#17-wizards-)
+18. [VLESS Entry (Xray) 🆕](#18-vless-entry-xray-)
+19. [Server Links over VLESS 🆕](#19-server-links-over-vless-)
 
 **Appendices:**
 - [Appendix A: Common Scenarios](#appendix-common-scenarios)
@@ -672,6 +674,14 @@ When **Restrict** is selected, two additional fields appear:
 2. Scan the QR code with Google Authenticator / Authy / any TOTP app
 3. After activation, a 6-digit code will be required at every login
 
+### What a regular user can do
+
+The first user created becomes the administrator. A user without the admin role:
+
+- sees interfaces, peers, routes, rules and gateways, but no keys;
+- cannot change anything except their own password, TOTP and API tokens;
+- cannot get peer configs and QR codes, exports or backups, or open Diagnostics, Xray or the servers in Remotes (only their list is visible).
+
 ### API Tokens
 
 **Administration → API Tokens**
@@ -1187,7 +1197,7 @@ Connects Cascade as a client to an upstream WireGuard server and routes selected
 
 **Steps:**
 1. **Import `.conf`** — paste or upload the upstream server's WireGuard config. The wizard parses the public key, endpoint, and allowed IPs automatically.
-2. **Source** — select which client interfaces (and their peers) should use this uplink. The wizard can create a source alias automatically.
+2. **Source** — select which client interfaces (and their peers) should use this uplink. Select at least one interface: the wizard builds a source alias from its subnets.
 3. **Destination** — choose what traffic to route through the uplink: all traffic, specific countries (GeoIP), or an AS number.
 4. **Options** — set interface name, gateway name, MSS clamping, and fallback policy.
 5. **Apply** — the wizard creates the uplink interface, starts it, creates aliases, a gateway, a PBR firewall rule, and a masquerade NAT rule.
@@ -1214,4 +1224,95 @@ Interconnects two Cascade routers over a WireGuard or AWG site-to-site tunnel an
    - Creates source alias, destination alias, gateway, PBR firewall rule, and NAT on the local server
    - Creates a return route and NAT on the remote server
 
+The PBR rule is created last. If the source alias, destination list, gateway, return route or NAT could not be prepared, the rule is not created: client traffic stays as it was, and the failed step is shown in the list.
+
 > **PSK sync:** the wizard first imports local params into the remote (which generates the PSK), then re-exports remote params (PSK now included) and imports into local — both sides end up with the same PSK.
+
+---
+
+## 18. VLESS Entry (Xray) 🆕
+
+A second way for clients to connect besides WireGuard: the traffic looks like ordinary HTTPS. The **Xray** section is for administrators only.
+
+There are two transports; both can be enabled:
+
+| Transport | Listens on | What to open |
+|-----------|-----------|--------------|
+| **Reality** | its own TCP port (8443 by default) | that port in the server firewall |
+| **XHTTP** | behind the web server, port 443 | nothing new, but needs the Caddy step below |
+
+### Enabling, step by step
+
+1. Open **Xray** and tick **Entry enabled**.
+2. In **Domain** enter this server's domain: clients connect to it and it is used as SNI.
+3. **Reality:** keep port 8443 or choose another. Leave **Show strangers the site at** as `127.0.0.1:443`, so a stranger sees the decoy site.
+4. Open the Reality port:
+   ```bash
+   ufw allow 8443/tcp
+   ```
+5. **XHTTP** (optional): enable it and press **Save and apply**. The page shows an `XRAY_PATH=…` line. Add it to `deploy/caddy/.env` on the server and recreate Caddy:
+   ```bash
+   cd deploy/caddy && docker compose up -d
+   ```
+6. Press **Save and apply**. The status line should say `Process: running` and `listening` for the ports.
+
+### Clients
+
+1. **+ Add client**, enter a name.
+2. Use **Reality QR** / **XHTTP QR** or copy the link, and import it into a VLESS client.
+
+Adding or deleting a client restarts Xray and drops active connections. **New Reality keys** and **New XHTTP path** make old links stop working.
+
+VLESS clients cannot reach the server itself or private networks (loopback, private, link-local, CGNAT).
+
+### Client exit
+
+Each client has its own **Exit** field:
+
+| Value | Where the traffic goes |
+|-------|------------------------|
+| **Direct** | straight out of this server |
+| **By PBR rules** | as decided by Firewall → Rules |
+| **Gateway: …** | through the chosen gateway |
+| **Group: …** | through a gateway group with failover |
+
+With **By PBR rules** only rules with **Source = Any** and the interface `any`, `VLESS: all clients` or `VLESS: <name>` apply: a VLESS client has no address of its own, so rules with a source do not match it. Traffic that matches no rule with a gateway leaves directly.
+
+**DNS for VLESS clients** sets where their DNS queries leave from: the server's resolver, a gateway or a group.
+
+Per-client speed limits for VLESS are not implemented yet.
+
+---
+
+## 19. Server Links over VLESS 🆕
+
+A connection between two Cascade servers that looks like HTTPS. The sending side gets a `vless<N>` interface, used as a PBR gateway just like WireGuard. Section **Server Links**.
+
+TCP and UDP are carried. `ping` through this interface always answers, even when the other side is down, so the gateway must be checked over HTTP.
+
+### When the other server is in Remotes
+
+1. **Server Links → New link with a server from Remotes**, choose the server and name the link.
+2. **Who connects:** which side opens the connection: this server, the remote one, or both (two links).
+3. Tick the directions: your traffic leaves through the remote, its traffic leaves through you, or both.
+4. Check the addresses of both servers.
+5. For the listening side set the port (9443 by default), the domain (SNI) and the site shown to strangers. Port 443 belongs to the web server, use another.
+6. Open that port on the listening server:
+   ```bash
+   ufw allow 9443/tcp
+   ```
+7. **Private networks … to open:** private networks the other side may reach. Empty means internet only.
+8. Keep **Create gateways**: you get a gateway with an HTTP check, and a group if there are two links.
+9. **Create link**. Each step shows `ok` or the reason it failed.
+
+### Without Remotes
+
+1. On the listening server set the name, ports and directions, then **Create listening half here**.
+2. Press **Copy parameters** on the new link.
+3. On the second server paste them into **Without Remotes** and press **Connect**.
+
+The parameters contain connection keys: pass them over a protected channel only.
+
+### Next
+
+To send clients through the link, create a rule in Firewall → Rules with the link's gateway or group, as for WireGuard.

@@ -307,6 +307,22 @@ ufw allow 51830:51840/udp
 
 ---
 
+### VLESS ports (only if used)
+
+| Port | When |
+|------|------|
+| 8443/tcp | VLESS Reality entry (the port is set on the Xray page) |
+| 9443/tcp | a listening server link (the port is set on the Server Links page) |
+
+```bash
+ufw allow 8443/tcp
+```
+
+XHTTP needs no new port: add the `XRAY_PATH=…` line shown on the Xray page to
+`deploy/caddy/.env` and run `docker compose up -d` in `deploy/caddy`.
+
+---
+
 ## Data directory
 
 All Cascade state is stored in `~/cascade/data/`:
