@@ -1333,6 +1333,11 @@ func (m *Manager) applyRoutingForRule(rule *Rule) error {
 // With port aliases: cartesian product of srcSpecs × dstSpecs (skip incompatible protos).
 // Without port aliases: legacy path using rule.Protocol + plain port strings.
 func (m *Manager) buildPortCombinations(rule *Rule) ([]portCombo, error) {
+	for _, p := range []string{rule.Source.Port, rule.Destination.Port} {
+		if err := validate.Ports(p); err != nil {
+			return nil, err
+		}
+	}
 	srcHasAlias := rule.Source.PortAliasID != ""
 	dstHasAlias := rule.Destination.PortAliasID != ""
 
@@ -1380,6 +1385,12 @@ func (m *Manager) buildPortCombinations(rule *Rule) ([]portCombo, error) {
 		dstSpecs = specs
 	} else {
 		dstSpecs = []aliases.PortMatchSpec{{Proto: "", Ports: rule.Destination.Port, Multiport: false}}
+	}
+
+	for _, spec := range append(append([]aliases.PortMatchSpec{}, srcSpecs...), dstSpecs...) {
+		if err := validate.Ports(spec.Ports); err != nil {
+			return nil, err
+		}
 	}
 
 	var combos []portCombo
@@ -1515,7 +1526,7 @@ func buildPortFlags(combo portCombo) string {
 
 // portPartStr returns "--dport 443" or "-m multiport --dports 80,443".
 func portPartStr(flag, ports string, multiport bool) string {
-	normalized := strings.ReplaceAll(strings.TrimSpace(ports), "-", ":")
+	normalized := strings.ReplaceAll(strings.ReplaceAll(ports, " ", ""), "-", ":")
 	// Use multiport module when there are multiple ports or explicit multiport flag.
 	if multiport || strings.Contains(normalized, ",") {
 		pluralFlag := "--dports"
@@ -1583,6 +1594,10 @@ func (m *Manager) buildMatchParts(dir string, ep *Endpoint) ([]string, error) {
 		}
 		parts := make([]string, len(spec.Entries))
 		for i, cidr := range spec.Entries {
+			// An error, not a skipped entry: an empty list would match everything.
+			if err := validate.Address(cidr); err != nil {
+				return nil, fmt.Errorf("alias %s: %w", ep.AliasID, err)
+			}
 			parts[i] = fmt.Sprintf("%s%s %s", invert, flag, cidr)
 		}
 		return parts, nil
@@ -2159,6 +2174,11 @@ func validateInput(inp RuleInput) error {
 		case "any", "tcp", "udp", "tcp/udp", "icmp":
 		default:
 			return fmt.Errorf("protocol must be any, tcp, udp, tcp/udp, or icmp")
+		}
+	}
+	for _, p := range []string{inp.Source.Port, inp.Destination.Port} {
+		if err := validate.Ports(p); err != nil {
+			return err
 		}
 	}
 	if inp.Source.Type == "cidr" {

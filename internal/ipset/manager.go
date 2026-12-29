@@ -67,6 +67,11 @@ func (m *Manager) RestoreAll() {
 		if !strings.HasSuffix(e.Name(), ".save") {
 			continue
 		}
+		// The file name goes into a shell command, and a restored backup chooses it.
+		if err := m.validateName(strings.TrimSuffix(e.Name(), ".save")); err != nil {
+			log.Printf("ipset: skipping %q: %v", e.Name(), err)
+			continue
+		}
 		filePath := filepath.Join(m.dataDir, e.Name())
 		if _, err := util.ExecDefault(fmt.Sprintf("ipset restore -! < %s", filePath)); err != nil {
 			log.Printf("ipset: restore %s: %v", e.Name(), err)
@@ -98,6 +103,9 @@ func (m *Manager) DestroyAll() {
 			continue
 		}
 		name := strings.TrimSuffix(e.Name(), ".save")
+		if m.validateName(name) != nil {
+			continue
+		}
 		util.ExecSilent(fmt.Sprintf("ipset destroy %s", name)) //nolint:errcheck
 		os.Remove(filepath.Join(m.dataDir, e.Name()))          //nolint:errcheck
 		log.Printf("ipset: DestroyAll: removed %s", name)

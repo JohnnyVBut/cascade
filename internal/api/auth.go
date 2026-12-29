@@ -9,9 +9,8 @@
 //  2. POST /api/auth/totp/verify  { code }
 //     → Validates TOTP code, upgrades session to authenticated=true
 //
-// Authorization header fallback (for scripts / curl):
-//   "username:password" (colon-separated) → verifies against users table
-//   raw password (no colon) → tries against "admin" user for backward compat
+// Scripts use an API token: "Authorization: Bearer ws_...". A password is not
+// accepted in the header — it would skip TOTP and the login rate limit.
 //
 // Open mode: if no users exist in the DB, all requests pass through.
 // Session storage: in-memory (Fiber built-in).
@@ -20,6 +19,7 @@ package api
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -86,7 +86,8 @@ func InitAuth(passwordHash string) {
 //  1. No users exist in the DB (open mode — first-run or empty table).
 //  2. Session cookie contains authenticated=true.
 //  3. Authorization: Bearer ws_... — valid API token (sets token_user_id in locals).
-//  4. Authorization header: "username:password" or raw password (admin compat).
+//
+// What the caller may then do depends on their role, see authorize.
 //
 // Returns 401 JSON otherwise.
 func AuthMiddleware(c *fiber.Ctx) error {
@@ -100,23 +101,15 @@ func AuthMiddleware(c *fiber.Ctx) error {
 	if authStore != nil {
 		sess, err := authStore.Get(c)
 		if err == nil && sess.Get(sessKeyAuthenticated) == true {
-			return c.Next()
+			return authorize(c)
 		}
 	}
 
-	// Authorization header: Bearer token or username:password fallback.
-	if hdr := c.Get("Authorization"); hdr != "" {
-		// Bearer API token — preferred for programmatic access.
-		if strings.HasPrefix(hdr, "Bearer ") {
-			rawToken := strings.TrimPrefix(hdr, "Bearer ")
-			if userID, err := tokens.VerifyAndTouch(rawToken); err == nil && userID != "" {
-				c.Locals(localKeyTokenUserID, userID)
-				return c.Next()
-			}
-		}
-		// Legacy fallback: "username:password" or raw password for "admin".
-		if checkAuthHeader(hdr) {
-			return c.Next()
+	// Bearer API token — the way for programmatic access.
+	if rawToken, ok := strings.CutPrefix(c.Get("Authorization"), "Bearer "); ok {
+		if userID, err := tokens.VerifyAndTouch(rawToken); err == nil && userID != "" {
+			c.Locals(localKeyTokenUserID, userID)
+			return authorize(c)
 		}
 	}
 
@@ -125,20 +118,38 @@ func AuthMiddleware(c *fiber.Ctx) error {
 	})
 }
 
-// checkAuthHeader tries to authenticate using the Authorization header value.
-// Supports two formats:
-//   - "username:password" — verified against the users table
-//   - raw password (no colon) — tried against the "admin" user for backward compat
-func checkAuthHeader(hdr string) bool {
-	if idx := strings.IndexByte(hdr, ':'); idx >= 0 {
-		username := hdr[:idx]
-		password := hdr[idx+1:]
-		u, err := users.VerifyPassword(username, password)
-		return err == nil && u != nil
+// totpGuesses limits code attempts per user: six digits are few enough to guess.
+var totpGuesses = &attemptLimit{max: 5, window: 5 * time.Minute, seen: map[string][]time.Time{}}
+
+type attemptLimit struct {
+	mu     sync.Mutex
+	max    int
+	window time.Duration
+	seen   map[string][]time.Time
+}
+
+// take records an attempt and reports whether it is still within the limit.
+func (l *attemptLimit) take(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	recent := l.seen[key][:0]
+	for _, t := range l.seen[key] {
+		if time.Since(t) < l.window {
+			recent = append(recent, t)
+		}
 	}
-	// No colon — treat as raw password for "admin" (backward compat).
-	u, err := users.VerifyPassword("admin", hdr)
-	return err == nil && u != nil
+	if len(recent) >= l.max {
+		l.seen[key] = recent
+		return false
+	}
+	l.seen[key] = append(recent, time.Now())
+	return true
+}
+
+func (l *attemptLimit) reset(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.seen, key)
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────────
@@ -332,6 +343,13 @@ func RegisterAuth(api fiber.Router) {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
 		}
 
+		if !totpGuesses.take(userID) {
+			_ = sess.Destroy()
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"error": "Too many TOTP attempts, try again in a few minutes",
+			})
+		}
+
 		secret, err := users.GetTOTPSecret(userID)
 		if err != nil || secret == "" {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
@@ -344,6 +362,8 @@ func RegisterAuth(api fiber.Router) {
 				"error": "Invalid TOTP code",
 			})
 		}
+
+		totpGuesses.reset(userID)
 
 		// Upgrade session: clear pending flag, set authenticated.
 		sess.Delete(sessKeyTOTPPending)
@@ -375,6 +395,10 @@ func currentUserID(c *fiber.Ctx) (string, bool) {
 	}
 	sess, err := authStore.Get(c)
 	if err != nil {
+		return "", false
+	}
+	// A login still waiting for its TOTP code identifies nobody.
+	if sess.Get(sessKeyAuthenticated) != true {
 		return "", false
 	}
 	id, ok := sess.Get(sessKeyUserID).(string)

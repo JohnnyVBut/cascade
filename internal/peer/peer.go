@@ -36,6 +36,8 @@ import (
 	"github.com/JohnnyVBut/cascade/internal/awgparams"
 	"github.com/JohnnyVBut/cascade/internal/db"
 	"github.com/JohnnyVBut/cascade/internal/util"
+
+	"github.com/JohnnyVBut/cascade/internal/validate"
 )
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -545,6 +547,10 @@ func (p *Peer) ToWgConfig(protocol string) string {
 	if !p.Enabled {
 		return ""
 	}
+	// Rows written before the checks existed, or restored from a backup.
+	q := *p
+	validate.OneLineStrings(&q)
+	p = &q
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "\n[Peer]\n# %s\n", p.Name)
@@ -581,6 +587,17 @@ func (p *Peer) GenerateRemoteConfig(iface InterfaceData) string {
 // generateCompleteConfig produces a minimal ready-to-use config suitable for QR codes.
 // Keeps comment noise low — QR codes have limited capacity.
 func (p *Peer) generateCompleteConfig(iface InterfaceData) string {
+	// The client runs this file: nothing in it may start a line of its own.
+	q := *p
+	validate.OneLineStrings(&q)
+	p = &q
+	validate.OneLineStrings(&iface)
+	if iface.Settings != nil {
+		s := *iface.Settings
+		validate.OneLineStrings(&s)
+		iface.Settings = &s
+	}
+
 	var sb strings.Builder
 
 	sb.WriteString("[Interface]\n")
@@ -927,7 +944,31 @@ func scanPeerRow(s peerScanner) (*Peer, error) {
 	return &p, nil
 }
 
+// checkValues guards everything that goes into a config file or a command.
+// It runs on every write, so that no import path can skip it.
+func (p *Peer) checkValues() error {
+	q := *p
+	if err := validate.SingleLineStrings(&q); err != nil {
+		return err
+	}
+	if p.PublicKey != "" && strings.Trim(p.PublicKey+p.PresharedKey+p.PrivateKey, base64Chars) != "" {
+		return fmt.Errorf("invalid characters in a key")
+	}
+	if err := validate.AllowedIPs(p.AllowedIPs); err != nil {
+		return err
+	}
+	if err := validate.PeerEndpoint(p.Endpoint); err != nil {
+		return err
+	}
+	return validate.Keepalive(p.PersistentKeepaliveV3)
+}
+
+const base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-"
+
 func insertPeer(p Peer) error {
+	if err := p.checkValues(); err != nil {
+		return err
+	}
 	_, err := db.DB().Exec(`
 		INSERT INTO peers
 		    (id, interface_id, name, public_key, private_key, preshared_key,
@@ -947,6 +988,9 @@ func insertPeer(p Peer) error {
 }
 
 func updatePeer(p Peer) error {
+	if err := p.checkValues(); err != nil {
+		return err
+	}
 	_, err := db.DB().Exec(`
 		UPDATE peers
 		SET name = ?, endpoint = ?, allowed_ips = ?, address = ?,

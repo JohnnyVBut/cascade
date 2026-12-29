@@ -45,6 +45,8 @@ import (
 	"github.com/JohnnyVBut/cascade/internal/aliases"
 	"github.com/JohnnyVBut/cascade/internal/db"
 	"github.com/JohnnyVBut/cascade/internal/util"
+
+	"github.com/JohnnyVBut/cascade/internal/validate"
 )
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -540,6 +542,9 @@ func (m *Manager) resolveAliasSrcParts(aliasID string) ([]string, error) {
 		}
 		parts := make([]string, len(alias.Entries))
 		for i, e := range alias.Entries {
+			if err := validate.Address(e); err != nil {
+				return nil, fmt.Errorf("alias %s: %w", alias.Name, err)
+			}
 			parts[i] = "-s " + e
 		}
 		return parts, nil

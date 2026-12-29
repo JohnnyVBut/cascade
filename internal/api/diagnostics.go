@@ -345,10 +345,13 @@ func diagnosticsTcpdumpStream(c *fiber.Ctx) error {
 
 	savePcap := c.Query("save") == "true"
 
-	// BPF filter words (validated, no shell injection via separate args).
+	// BPF filter words, passed after "--" so that none is read as an option.
 	var filterArgs []string
 	if filter := strings.TrimSpace(c.Query("filter")); filter != "" {
-		filterArgs = strings.Fields(filter)
+		var err error
+		if filterArgs, err = tcpdumpFilter(filter); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		}
 	}
 
 	c.Set("Content-Type", "text/event-stream")
@@ -549,4 +552,16 @@ func validCaptureID(id string) bool {
 		}
 	}
 	return true
+}
+
+// tcpdumpFilter turns a BPF expression into arguments. A word that looks like
+// an option is refused: tcpdump can write files and run programs through them.
+func tcpdumpFilter(filter string) ([]string, error) {
+	words := strings.Fields(filter)
+	for _, w := range words {
+		if len(w) > 1 && w[0] == '-' {
+			return nil, fmt.Errorf("invalid capture filter: %q looks like an option", w)
+		}
+	}
+	return append([]string{"--"}, words...), nil
 }

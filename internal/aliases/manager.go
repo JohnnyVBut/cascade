@@ -28,6 +28,8 @@ import (
 
 	"github.com/JohnnyVBut/cascade/internal/db"
 	"github.com/JohnnyVBut/cascade/internal/ipset"
+
+	"github.com/JohnnyVBut/cascade/internal/validate"
 )
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -171,6 +173,9 @@ func (m *Manager) Create(data Alias) (*Alias, error) {
 
 	if isPlain {
 		entries = normalizeEntries(data.Entries)
+		if err := checkAddresses(entries); err != nil {
+			return nil, err
+		}
 	}
 	if isPort {
 		entries, err = normalizePortEntries(data.Entries)
@@ -256,7 +261,11 @@ func (m *Manager) Update(id string, data Alias) (*Alias, error) {
 	switch a.Type {
 	case "host", "network":
 		if data.Entries != nil {
-			a.Entries = normalizeEntries(data.Entries)
+			entries := normalizeEntries(data.Entries)
+			if err := checkAddresses(entries); err != nil {
+				return nil, err
+			}
+			a.Entries = entries
 			a.EntryCount = len(a.Entries)
 			a.LastUpdated = now
 		}
@@ -794,6 +803,17 @@ func normalizeEntries(entries []string) []string {
 		}
 	}
 	return out
+}
+
+// checkAddresses rejects entries that are not addresses: they are passed to
+// iptables through a shell.
+func checkAddresses(entries []string) error {
+	for _, e := range entries {
+		if err := validate.Address(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // normalizePortEntries validates and normalises port entries.

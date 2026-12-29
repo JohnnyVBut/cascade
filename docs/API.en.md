@@ -8,6 +8,16 @@
 
 ## Authentication
 
+Requests are accepted with a session cookie or `Authorization: Bearer ws_...` (API token).
+A password in the `Authorization` header is not accepted: it would skip TOTP and the login rate limit.
+TOTP codes are limited to 5 attempts per user in 5 minutes.
+
+### Roles
+
+A user without the admin role can only view settings and manage their own account (password, TOTP, tokens).
+Changes, backups and exports, peer configs and QR codes, diagnostics, Xray and the remote server proxy are admin only.
+Private keys, PSKs and one-time links are removed from the answers they get.
+
 ### Session (Web UI)
 
 | Method | Path | Description |

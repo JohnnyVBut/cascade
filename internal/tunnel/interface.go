@@ -192,6 +192,16 @@ func Create(inp InterfaceInput) (*TunnelInterface, error) {
 //
 // All other fields (Name, PublicHost, AWG2 params) are safe for hot-reload via syncconf.
 func (t *TunnelInterface) Update(upd InterfaceUpdate) error {
+	pick := func(p *string, current string) string {
+		if p != nil {
+			return strings.TrimSpace(*p)
+		}
+		return current
+	}
+	if err := checkInterfaceValues(pick(upd.Name, t.Name), pick(upd.Address, t.Address), pick(upd.DNS, t.DNS),
+		pick(upd.PublicHost, t.PublicHost), upd.AWG2); err != nil {
+		return err
+	}
 	addressChanged := upd.Address != nil && strings.TrimSpace(*upd.Address) != t.Address
 	listenPortChanged := upd.ListenPort != nil && *upd.ListenPort != t.ListenPort
 	natDisabledChanged := upd.NatDisabled != nil && *upd.NatDisabled != t.NatDisabled
@@ -309,6 +319,9 @@ func (t *TunnelInterface) Delete() error {
 // save upserts the TunnelInterface row in SQLite.
 // Called internally after every state change (Start, Stop, Update).
 func (t *TunnelInterface) save() error {
+	if err := checkInterfaceValues(t.Name, t.Address, t.DNS, t.PublicHost, t.AWG2); err != nil {
+		return err
+	}
 	// Flatten AWG2 into nullable columns (nil → SQL NULL).
 	var jc, jmin, jmax, s1, s2, s3, s4 interface{}
 	var h1, h2, h3, h4 interface{}
@@ -1105,8 +1118,12 @@ func (t *TunnelInterface) KernelSetPeer(p *peer.Peer) {
 		if pskFile != "" {
 			cmd += " preshared-key " + pskFile
 		}
+		if validate.AllowedIPs(p.AllowedIPs) != nil || validate.PeerEndpoint(p.Endpoint) != nil || validate.WGKey(p.PublicKey) != nil {
+			log.Printf("tunnel: KernelSetPeer %s: refusing invalid values", p.ID)
+			return
+		}
 		if p.AllowedIPs != "" {
-			cmd += " allowed-ips " + p.AllowedIPs
+			cmd += " allowed-ips " + strings.ReplaceAll(p.AllowedIPs, " ", "")
 		}
 		if p.Endpoint != "" {
 			cmd += " endpoint " + p.Endpoint
@@ -1238,12 +1255,36 @@ func onOffOrDefault(v string) string {
 //   - Both -i and -o directions — traffic flows both ways
 //   - MASQUERADE -s <subnet> -o $ISP — limits NAT to egress, not to wg* interfaces
 //   - ISP interface resolved dynamically via `ip -4 route show default | awk 'NR==1{print $5}'`
+// checkInterfaceValues guards what goes into the config file, whose PostUp
+// lines run as root, and into the configs handed to clients.
+func checkInterfaceValues(name, address, dns, publicHost string, awg *peer.AWG2Settings) error {
+	for field, v := range map[string]string{"name": name, "dns": dns, "publicHost": publicHost} {
+		if err := validate.SingleLine(field, v); err != nil {
+			return err
+		}
+	}
+	if err := validate.CIDR(address); err != nil {
+		return err
+	}
+	if awg != nil {
+		return validate.SingleLineStrings(awg)
+	}
+	return nil
+}
+
+// cleanAWG returns a copy of a that cannot break out of its config lines.
+func cleanAWG(a *peer.AWG2Settings) *peer.AWG2Settings {
+	q := *a
+	validate.OneLineStrings(&q)
+	return &q
+}
+
 func (t *TunnelInterface) generateWgConfig() string {
 	var sb strings.Builder
 
 	sb.WriteString("[Interface]\n")
-	sb.WriteString(fmt.Sprintf("# %s\n", t.Name))
-	sb.WriteString(fmt.Sprintf("PrivateKey = %s\n", t.PrivateKey))
+	sb.WriteString(fmt.Sprintf("# %s\n", validate.OneLine(t.Name)))
+	sb.WriteString(fmt.Sprintf("PrivateKey = %s\n", validate.OneLine(t.PrivateKey)))
 	sb.WriteString(fmt.Sprintf("ListenPort = %d\n", t.ListenPort))
 
 	if t.DisableRoutes {
@@ -1254,7 +1295,7 @@ func (t *TunnelInterface) generateWgConfig() string {
 		sb.WriteString(fmt.Sprintf("MTU = %d\n", t.MTU))
 	}
 
-	if t.Address != "" {
+	if t.Address != "" && validate.CIDR(t.Address) == nil {
 		sb.WriteString(fmt.Sprintf("Address = %s\n", t.Address))
 
 		subnet := cidrToSubnet(t.Address)
@@ -1322,7 +1363,7 @@ func (t *TunnelInterface) generateWgConfig() string {
 
 	// AmneziaWG 2.0 obfuscation parameters.
 	if awgparams.IsAmneziaWG(t.Protocol) && t.AWG2 != nil {
-		a := t.AWG2
+		a := cleanAWG(t.AWG2)
 		sb.WriteString("\n# AmneziaWG 2.0 Parameters\n")
 		sb.WriteString(fmt.Sprintf("Jc = %d\n", a.Jc))
 		sb.WriteString(fmt.Sprintf("Jmin = %d\n", a.Jmin))
@@ -1373,11 +1414,11 @@ func (t *TunnelInterface) generateSyncConfig() string {
 	var sb strings.Builder
 
 	sb.WriteString("[Interface]\n")
-	sb.WriteString(fmt.Sprintf("PrivateKey = %s\n", t.PrivateKey))
+	sb.WriteString(fmt.Sprintf("PrivateKey = %s\n", validate.OneLine(t.PrivateKey)))
 	sb.WriteString(fmt.Sprintf("ListenPort = %d\n", t.ListenPort))
 
 	if awgparams.IsAmneziaWG(t.Protocol) && t.AWG2 != nil {
-		a := t.AWG2
+		a := cleanAWG(t.AWG2)
 		sb.WriteString(fmt.Sprintf("Jc = %d\n", a.Jc))
 		sb.WriteString(fmt.Sprintf("Jmin = %d\n", a.Jmin))
 		sb.WriteString(fmt.Sprintf("Jmax = %d\n", a.Jmax))
